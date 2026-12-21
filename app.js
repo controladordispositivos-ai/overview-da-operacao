@@ -1,0 +1,1579 @@
+/* ============================================================
+   Transmissão de Tela — WebRTC via PeerJS (sem servidor próprio)
+
+   UM LINK SÓ para todos:
+   - Quem abre o link entra como RECEPTOR da sala e fica aguardando.
+   - Qualquer um pode clicar em "Transmitir minha tela" e vira o
+     TRANSMISSOR da sala; todos os outros passam a ver a tela dele.
+   - Ao parar a transmissão, volta a ser receptor.
+   - "?id=nome" no link escolhe outra sala.
+
+   RESTRIÇÃO POR GPS (config.js → GPS):
+   - O transmissor guarda a área permitida.
+   - Cada receptor envia a posição do GPS a cada poucos segundos.
+   - O transmissor só manda o vídeo enquanto o receptor estiver
+     dentro da área; saiu, perdeu o sinal ou parou de enviar → corta.
+   ============================================================ */
+
+/* ------------------------------------------------------------
+   SEGURANÇA — resumo dos controles implementados aqui:
+   1. Via única: o transmissor NUNCA atende chamadas de mídia.
+      Toda chamada recebida é fechada na hora. O receptor responde
+      sem faixa de áudio ou vídeo, então nada sai do celular.
+   2. O receptor nunca pede câmera ou microfone (sem getUserMedia).
+   3. Mensagens do canal de dados: só dois tipos são aceitos, com
+      tipo, tamanho e faixa de valores conferidos, e com limite de
+      mensagens por minuto.
+   4. Nada vindo da rede vira HTML ou código: todo texto recebido
+      entra na tela como texto puro (textContent), nunca innerHTML.
+   5. Aprovação manual de cada aparelho, limite de receptores e
+      encerramento automático por tempo.
+   ------------------------------------------------------------ */
+
+const RETRY_MS = 4000;          // intervalo entre tentativas
+const VIDEO_WAIT_MS = 25000;    // tempo máx. esperando o vídeo (iOS/4G demora mais)
+const GPS_GESTO_MS = 8000;      // sem posição nesse tempo: pede toque na tela (iOS)
+const MAX_TENTATIVAS_VIDEO = 3; // recomeços do vídeo antes de refazer a conexão
+const TX_MAX_TENTATIVAS_ID = 6; // ~24 s tentando abrir a sala se o nome estiver ocupado
+
+const PEER_CONFIG = {
+  debug: 1,
+  config: {
+    iceServers: [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:global.stun.twilio.com:3478" },
+    ],
+  },
+};
+
+const FATAL_ERRORS = [
+  "network", "server-error", "socket-error", "socket-closed",
+  "ssl-unavailable", "unavailable-id",
+];
+
+const $ = (sel) => document.querySelector(sel);
+
+/* ------------------------------------------------------------
+   Plataforma — o Safari do iPhone tem duas diferenças que afetam
+   este app: costuma precisar de um toque na tela para liberar a
+   localização, e perde candidatos de rede se o vídeo demora.
+   ------------------------------------------------------------ */
+const EH_IOS =
+  /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+// navegador embutido de outro app (WhatsApp, Teams, Gmail): no iPhone
+// costuma bloquear localização e vídeo
+const EH_APP_EMBUTIDO =
+  /FBAN|FBAV|Instagram|Line|MicroMessenger|WhatsApp|Teams|GSA/i.test(navigator.userAgent) ||
+  (EH_IOS && !/Safari/.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS/.test(navigator.userAgent));
+const ehNumero = (v) => typeof v === "number" && isFinite(v);
+const textoCurto = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+const statusBadge = $("#status-badge");
+
+let salaAtual = "";
+
+/* ---- código fixo deste aparelho (para liberar sem GPS) ---- */
+const MEU_CODIGO = (() => {
+  try {
+    let c = localStorage.getItem("codigo-aparelho");
+    if (!c) {
+      const letras = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // sem 0/O/1/I
+      c = Array.from({ length: 6 }, () => letras[Math.floor(Math.random() * letras.length)]).join("");
+      localStorage.setItem("codigo-aparelho", c);
+    }
+    return c;
+  } catch (e) {
+    return "SEM-ID";
+  }
+})();
+
+/* ------------------------- diagnóstico ------------------------- */
+const DIAG = {
+  navegador: EH_IOS ? "iPhone/iPad" : /Android/.test(navigator.userAgent) ? "Android" : "PC",
+  appEmbutido: EH_APP_EMBUTIDO ? "SIM (abra no navegador)" : "não",
+  https: window.isSecureContext ? "sim" : "NÃO",
+  webrtc: typeof RTCPeerConnection === "function" ? "sim" : "NÃO",
+  gpsSuporte: "geolocation" in navigator ? "sim" : "NÃO",
+  codigo: MEU_CODIGO,
+  etapa: "iniciando",
+  sala: "",
+  meuId: "",
+  canal: "—",
+  gpsPermissao: "não pedida",
+  gpsPrecisao: "—",
+  gpsEnvios: 0,
+  video: "—",
+  ultimoErro: "—",
+};
+
+function diag(campo, valor) {
+  DIAG[campo] = valor;
+  pintarDiag();
+}
+
+const RUIM = /^(NÃO|SIM \(|negada|erro |bloqueado|indisponível|sem suporte|sala fora|sinalização:|vídeo não)/;
+
+function pintarDiag() {
+  const lista = $("#diag-lista");
+  if (!lista || !$("#diag-box").open) return;
+  const rotulos = {
+    navegador: "Aparelho", appEmbutido: "App embutido", https: "HTTPS", webrtc: "WebRTC",
+    gpsSuporte: "Suporte a GPS", codigo: "Código do aparelho", etapa: "Etapa", sala: "Sala", meuId: "Meu ID",
+    canal: "Canal de dados", gpsPermissao: "Permissão GPS", gpsPrecisao: "Precisão GPS",
+    gpsEnvios: "Posições enviadas", video: "Vídeo", ultimoErro: "Último erro",
+  };
+  lista.textContent = "";
+  Object.keys(rotulos).forEach((k) => {
+    const dt = document.createElement("dt");
+    dt.textContent = rotulos[k];
+    const dd = document.createElement("dd");
+    dd.textContent = String(DIAG[k]);
+    const v = String(DIAG[k]);
+    if (RUIM.test(v)) dd.className = "ruim";
+    else if (v === "recebendo" || v === "aberto" || v === "concedida" || v === "ao vivo") dd.className = "bom";
+    lista.appendChild(dt);
+    lista.appendChild(dd);
+  });
+}
+
+function textoDiag() {
+  return Object.keys(DIAG).map((k) => k + ": " + DIAG[k]).join("\n") +
+    "\nua: " + navigator.userAgent;
+}
+
+function setStatus(text, kind) {
+  statusBadge.textContent = text;
+  statusBadge.className = "badge badge-" + (kind || "off");
+}
+
+function baseUrl() {
+  return window.location.origin + window.location.pathname;
+}
+
+function linkDaSala(sala) {
+  return sala === SALA_PADRAO
+    ? baseUrl()
+    : baseUrl() + "?id=" + encodeURIComponent(sala);
+}
+
+function mostrarTela(nome) {
+  $("#screen-rx").classList.toggle("hidden", nome !== "rx");
+  $("#screen-tx").classList.toggle("hidden", nome !== "tx");
+}
+
+/* ============================================================
+   GEOMETRIA (área permitida)
+   ============================================================ */
+
+// área usada pelo transmissor: a salva neste navegador (area.html) ou a do config.js
+function areaDoTransmissor() {
+  try {
+    const salva = JSON.parse(localStorage.getItem("area-permitida") || "null");
+    if (Array.isArray(salva) && salva.length >= 3) return { pontos: salva, origem: "salva neste navegador" };
+  } catch (e) {}
+  if (Array.isArray(GPS.AREA) && GPS.AREA.length >= 3) return { pontos: GPS.AREA, origem: "config.js" };
+  return { pontos: [], origem: "" };
+}
+
+// ponto dentro do polígono (ray casting) — [lat, lng]
+function dentroDoPoligono(lat, lng, poligono) {
+  let dentro = false;
+  for (let i = 0, j = poligono.length - 1; i < poligono.length; j = i++) {
+    const [yi, xi] = poligono[i];
+    const [yj, xj] = poligono[j];
+    const cruza = (yi > lat) !== (yj > lat) &&
+      lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+    if (cruza) dentro = !dentro;
+  }
+  return dentro;
+}
+
+// distância aproximada (m) do ponto até a borda do polígono
+function distanciaAteBorda(lat, lng, poligono) {
+  const R = 6371000;
+  const kx = Math.cos((lat * Math.PI) / 180) * (Math.PI / 180) * R;
+  const ky = (Math.PI / 180) * R;
+  let min = Infinity;
+  for (let i = 0, j = poligono.length - 1; i < poligono.length; j = i++) {
+    const ax = (poligono[j][1] - lng) * kx, ay = (poligono[j][0] - lat) * ky;
+    const bx = (poligono[i][1] - lng) * kx, by = (poligono[i][0] - lat) * ky;
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+    min = Math.min(min, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return min;
+}
+
+/* ============================================================
+   RECEPTOR
+   ============================================================ */
+
+let rxAtivo = false;
+let rxPeer = null;
+let rxConn = null;
+let rxCall = null;
+let rxRetryTimer = null;
+let rxVideoTimer = null;
+let rxAoVivo = false;
+let rxBloqueado = false;
+let rxGpsWatch = null;
+let rxGpsTimer = null;
+let rxGpsGesto = null;
+let rxGpsIntervalo = 5000;
+let rxUltimaPos = null;
+let rxTentativasVideo = 0;
+
+function logRx(msg) {
+  $("#rx-log").textContent = msg;
+}
+
+// pode transmitir só quem é PC com captura de tela (celular não suporta)
+const PODE_TRANSMITIR =
+  !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) &&
+  !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+// tipo: "load" (carregando) | "wait" (aguardando) | "gps" | "block" (bloqueado)
+function setRxOverlay(text, mostrarBotaoTx, tipo) {
+  const overlay = $("#rx-overlay");
+  if (!text) {
+    overlay.classList.add("hidden");
+    return;
+  }
+  const [titulo, ...resto] = text.split("\n");
+  $("#rx-overlay-titulo").textContent = titulo;
+  $("#rx-overlay-text").textContent = resto.join("\n").trim();
+  overlay.dataset.tipo = tipo || "load";
+  $("#btn-overlay-tx").classList.toggle("hidden", !(mostrarBotaoTx && PODE_TRANSMITIR));
+  overlay.classList.remove("hidden");
+}
+
+function atualizarChipSala() {
+  $("#sala-chip-nome").textContent = salaAtual === SALA_PADRAO ? "principal" : salaAtual;
+}
+
+function iniciarReceptor() {
+  mostrarTela("rx");
+  $("#rx-sala-input").value = salaAtual;
+  atualizarChipSala();
+  rxAtivo = true;
+  rxAoVivo = false;
+  rxBloqueado = false;
+  criarRxPeer();
+}
+
+function fecharConexaoRx() {
+  clearTimeout(rxVideoTimer);
+  pararGpsRx();
+  rxBloqueado = false;
+  if (rxConn) { const c = rxConn; rxConn = null; c.close(); }
+  if (rxCall) { const c = rxCall; rxCall = null; c.close(); }
+}
+
+function pararReceptor() {
+  rxAtivo = false;
+  rxAoVivo = false;
+  clearTimeout(rxRetryTimer);
+  fecharConexaoRx();
+  if (rxPeer) { const p = rxPeer; rxPeer = null; p.destroy(); }
+  $("#rx-video").srcObject = null;
+}
+
+function trocarSala(nova) {
+  nova = (nova || "").trim();
+  if (!nova) return;
+  salaAtual = nova;
+  $("#rx-sala-input").value = nova;
+  history.replaceState(null, "", linkDaSala(nova));
+
+  clearTimeout(rxRetryTimer);
+  fecharConexaoRx();
+  rxAoVivo = false;
+  $("#rx-video").srcObject = null;
+  logRx("");
+
+  setStatus("conectando...", "warn");
+  setRxOverlay("Conectando\nSala " + nova, false, "load");
+  atualizarChipSala();
+
+  if (rxPeer && rxPeer.open && !rxPeer.destroyed && !rxPeer.disconnected) {
+    tentarConectar();
+  } else {
+    if (rxPeer) { const p = rxPeer; rxPeer = null; p.destroy(); }
+    criarRxPeer();
+  }
+}
+
+function criarRxPeer() {
+  if (!rxAtivo) return;
+  setStatus("conectando...", "warn");
+  setRxOverlay("Conectando\nLocalizando a transmissão...", false, "load");
+
+  const peer = new Peer(PEER_CONFIG);
+  rxPeer = peer;
+
+  peer.on("open", (meuId) => {
+    if (peer !== rxPeer) return;
+    diag("meuId", String(meuId || "").slice(0, 8));
+    diag("etapa", "ligado ao servidor");
+    tentarConectar();
+  });
+
+  // o transmissor liga mandando a tela; o receptor só atende
+  peer.on("call", (call) => {
+    if (peer !== rxPeer) return;
+    if (rxCall) rxCall.close();
+    rxCall = call;
+    call.answer();
+
+    call.on("stream", (stream) => {
+      if (call !== rxCall) return;
+      clearTimeout(rxVideoTimer);
+      rxTentativasVideo = 0;
+      diag("video", "recebendo");
+      diag("etapa", "ao vivo");
+      const video = $("#rx-video");
+      video.srcObject = stream;
+      video.play().catch(() => {});
+      rxAoVivo = true;
+      rxBloqueado = false;
+      resetZoom();
+      setStatus("ao vivo", "ok");
+      setRxOverlay(null);
+      logRx('Assistindo a sala "' + salaAtual + '".');
+    });
+
+    const fim = () => {
+      if (call !== rxCall) return;
+      rxCall = null;
+      if (rxBloqueado) return; // corte pelo GPS: a mensagem já foi mostrada
+      perdeuTransmissao();
+    };
+    call.on("close", fim);
+    call.on("error", fim);
+  });
+
+  peer.on("disconnected", () => {
+    if (!rxAtivo || peer !== rxPeer || peer.destroyed) return;
+    setTimeout(() => {
+      if (rxAtivo && peer === rxPeer && !peer.destroyed && peer.disconnected) {
+        peer.reconnect();
+      }
+    }, 1000);
+  });
+
+  peer.on("error", (err) => {
+    if (peer !== rxPeer) return;
+
+    if (err.type === "peer-unavailable") {
+      rxAoVivo = false;
+      diag("etapa", "sala fora do ar");
+      setStatus("aguardando", "warn");
+      setRxOverlay(
+        "Aguardando transmissão\n" +
+        "Nenhuma tela está sendo transmitida no momento.\n" +
+        "A imagem aparece automaticamente assim que a transmissão começar.",
+        true, "wait"
+      );
+      agendarTentativa();
+      return;
+    }
+
+    if (FATAL_ERRORS.includes(err.type)) {
+      setStatus("tentando...", "warn");
+      diag("ultimoErro", "sinalização: " + err.type);
+      setRxOverlay("Sem conexão\nVerifique a internet do aparelho. Tentando novamente...", false, "wait");
+      rxPeer = null;
+      peer.destroy();
+      clearTimeout(rxRetryTimer);
+      rxRetryTimer = setTimeout(criarRxPeer, RETRY_MS);
+      return;
+    }
+
+    logRx("Aviso: " + err.type);
+  });
+}
+
+function tentarConectar() {
+  if (!rxAtivo || !rxPeer || rxPeer.destroyed) return;
+  clearTimeout(rxRetryTimer);
+  fecharConexaoRx();
+
+  diag("sala", salaAtual);
+  diag("etapa", "procurando a sala");
+  diag("canal", "—");
+  diag("video", "—");
+  const conn = rxPeer.connect(salaAtual, { reliable: true, serialization: "json" });
+  rxConn = conn;
+
+  conn.on("open", () => {
+    if (conn !== rxConn) return;
+    enviarAoTransmissor({ tipo: "ola", codigo: MEU_CODIGO });
+    diag("canal", "aberto");
+    diag("etapa", "aguardando vídeo");
+    rxTentativasVideo = 0;
+    setRxOverlay("Conectando\nTransmissão encontrada. Carregando a imagem...", false, "load");
+    esperarVideo(conn);
+  });
+
+  conn.on("data", (msg) => {
+    if (conn !== rxConn || !msg || typeof msg !== "object") return;
+    tratarMensagemRx(conn, msg);
+  });
+
+  conn.on("close", () => { if (conn === rxConn) { rxConn = null; pararGpsRx(); perdeuTransmissao(); } });
+  conn.on("error", () => { if (conn === rxConn) { rxConn = null; pararGpsRx(); perdeuTransmissao(); } });
+}
+
+function esperarVideo(conn) {
+  clearTimeout(rxVideoTimer);
+  rxVideoTimer = setTimeout(() => {
+    if (conn !== rxConn || rxAoVivo || rxBloqueado) return;
+    rxTentativasVideo++;
+    if (rxTentativasVideo <= MAX_TENTATIVAS_VIDEO) {
+      // No Safari do iPhone a primeira oferta às vezes perde os
+      // candidatos de rede. Pedir o reenvio resolve sem derrubar
+      // a conexão (e sem precisar de nova autorização).
+      diag("ultimoErro", "vídeo não chegou, pedindo reenvio " + rxTentativasVideo);
+      enviarAoTransmissor({ tipo: "semVideo" });
+      setRxOverlay("Carregando a imagem\nAjustando a conexão (tentativa " + rxTentativasVideo + ")...", false, "load");
+      esperarVideo(conn);
+    } else {
+      setRxOverlay("A imagem não chegou\nA rede pode estar bloqueando a conexão. Tentando novamente...", false, "wait");
+      agendarTentativa();
+    }
+  }, VIDEO_WAIT_MS);
+}
+
+function enviarAoTransmissor(msg) {
+  try {
+    if (rxConn && rxConn.open) rxConn.send(msg);
+  } catch (e) {}
+}
+
+// Só três tipos de mensagem são aceitos vindos do transmissor.
+// Qualquer outra coisa é descartada; nenhum texto recebido vira HTML.
+function tratarMensagemRx(conn, msg) {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
+  const motivo = typeof msg.motivo === "string" ? msg.motivo.slice(0, 200) : "";
+
+  switch (msg.tipo) {
+    case "exigeGps":
+      clearTimeout(rxVideoTimer);
+      setRxOverlay(
+        "Verificando sua localização\n" +
+        "Esta visualização é liberada somente dentro da área operacional.\n" +
+        "Permita o acesso à localização quando o navegador pedir.",
+        false, "gps"
+      );
+      iniciarGpsRx(conn, {
+        intervaloMs: ehNumero(msg.intervaloMs) ? Math.min(Math.max(msg.intervaloMs, 2000), 60000) : GPS.INTERVALO_MS,
+      });
+      break;
+
+    case "bloqueado": {
+      clearTimeout(rxVideoTimer);
+      clearTimeout(rxRetryTimer); // segue conectado, só sem imagem
+      const espera = msg.modo === "espera";
+      rxBloqueado = true;
+      rxAoVivo = false;
+      diag("video", "bloqueado");
+      diag("etapa", espera ? "aguardando autorização" : "bloqueado");
+      $("#rx-video").srcObject = null;
+      resetZoom();
+      setStatus(espera ? "aguardando" : "bloqueado", espera ? "warn" : "err");
+      setRxOverlay(
+        (espera ? "Aguardando autorização\n" : "Acesso bloqueado\n") + motivo +
+        "\nCódigo deste aparelho: " + MEU_CODIGO +
+        (espera
+          ? "\nAssim que o operador autorizar, a imagem aparece aqui."
+          : "\nA imagem volta automaticamente quando você estiver dentro da área autorizada."),
+        false, espera ? "wait" : "block"
+      );
+      break;
+    }
+
+    case "liberado":
+      rxBloqueado = false;
+      if (!rxAoVivo) {
+        setRxOverlay("Autorizado\nCarregando a imagem...", false, "load");
+        esperarVideo(conn);
+      }
+      break;
+  }
+}
+
+function iniciarGpsRx(conn, cfg) {
+  pararGpsRx();
+  rxGpsIntervalo = (cfg && cfg.intervaloMs) || GPS.INTERVALO_MS;
+
+  if (!("geolocation" in navigator)) {
+    diag("gpsPermissao", "sem suporte");
+    enviarAoTransmissor({ tipo: "gpsErro", motivo: "aparelho sem localização" });
+    return;
+  }
+
+  if (EH_APP_EMBUTIDO) {
+    diag("ultimoErro", "navegador embutido de outro app");
+  }
+
+  diag("gpsPermissao", "pedindo...");
+  pedirGps(true);
+
+  // Em alguns iPhones a permissão só aparece depois de um toque na
+  // tela. Se nada chegar, mostramos o botão.
+  clearTimeout(rxGpsGesto);
+  rxGpsGesto = setTimeout(() => {
+    if (!rxUltimaPos && !rxBloqueado) mostrarBotaoGps();
+  }, GPS_GESTO_MS);
+}
+
+function mostrarBotaoGps() {
+  diag("gpsPermissao", "aguardando toque");
+  setRxOverlay(
+    "Toque para liberar a localização\n" +
+    (EH_APP_EMBUTIDO
+      ? "Esta página está aberta dentro de outro aplicativo. Abra no Safari ou no Chrome para a localização funcionar."
+      : "O navegador precisa de um toque na tela para pedir a sua localização."),
+    false, "gps"
+  );
+  $("#btn-overlay-gps").classList.remove("hidden");
+}
+
+function pedirGps(altaPrecisao) {
+  const opcoes = {
+    enableHighAccuracy: altaPrecisao,
+    maximumAge: 3000,
+    timeout: altaPrecisao ? 25000 : 40000,
+  };
+
+  const aoReceber = (pos) => {
+    rxUltimaPos = pos;
+    clearTimeout(rxGpsGesto);
+    $("#btn-overlay-gps").classList.add("hidden");
+    diag("gpsPermissao", "concedida");
+    diag("gpsPrecisao", "±" + Math.round(pos.coords.accuracy) + " m");
+    enviarPosicao();
+  };
+
+  const aoFalhar = (err) => {
+    // tempo esgotado na alta precisão: tenta de novo sem ela
+    if (altaPrecisao && err.code === 3) {
+      diag("ultimoErro", "GPS preciso demorou, tentando modo normal");
+      pedirGps(false);
+      return;
+    }
+    tratarErroGps(err);
+  };
+
+  // leitura única (faz a permissão aparecer) + acompanhamento contínuo
+  navigator.geolocation.getCurrentPosition(aoReceber, aoFalhar, opcoes);
+  if (rxGpsWatch === null) {
+    rxGpsWatch = navigator.geolocation.watchPosition(aoReceber, aoFalhar, opcoes);
+  }
+
+  clearInterval(rxGpsTimer);
+  rxGpsTimer = setInterval(enviarPosicao, rxGpsIntervalo);
+}
+
+function enviarPosicao() {
+  if (!rxUltimaPos || !rxConn || !rxConn.open) return;
+  const c = rxUltimaPos.coords;
+  enviarAoTransmissor({
+    tipo: "pos",
+    lat: c.latitude,
+    lng: c.longitude,
+    precisao: c.accuracy,
+    idadeMs: Date.now() - rxUltimaPos.timestamp,
+  });
+  DIAG.gpsEnvios++;
+  pintarDiag();
+}
+
+function tratarErroGps(err) {
+  const motivos = {
+    1: "permissão de localização negada",
+    2: "localização indisponível (ligue o GPS)",
+    3: "GPS demorou para responder",
+  };
+  const motivo = motivos[err.code] || "erro de GPS";
+  diag("gpsPermissao", err.code === 1 ? "negada" : "erro " + err.code);
+  diag("ultimoErro", motivo);
+  enviarAoTransmissor({ tipo: "gpsErro", motivo });
+
+  if (err.code === 1) {
+    rxBloqueado = true;
+    setStatus("bloqueado", "err");
+    setRxOverlay(
+      "Localização não permitida\n" +
+      (EH_IOS
+        ? "No iPhone: Ajustes → Privacidade e Segurança → Serviços de Localização → Safari, escolha \"Ao usar o app\" e ligue \"Localização Exata\". Depois recarregue a página."
+        : "Toque no cadeado ao lado do endereço → Permissões → Localização → Permitir e recarregue a página."),
+      false, "block"
+    );
+  } else {
+    mostrarBotaoGps();
+  }
+}
+
+function pararGpsRx() {
+  if (rxGpsWatch !== null) {
+    navigator.geolocation.clearWatch(rxGpsWatch);
+    rxGpsWatch = null;
+  }
+  clearInterval(rxGpsTimer);
+  clearTimeout(rxGpsGesto);
+  rxGpsTimer = null;
+  rxUltimaPos = null;
+  $("#btn-overlay-gps").classList.add("hidden");
+}
+
+function perdeuTransmissao() {
+  if (!rxAtivo) return;
+  rxAoVivo = false;
+  rxBloqueado = false;
+  $("#rx-video").srcObject = null;
+  resetZoom();
+  setStatus("aguardando", "warn");
+  setRxOverlay("Transmissão interrompida\nAguardando a transmissão ser retomada...", true, "wait");
+  agendarTentativa();
+}
+
+function agendarTentativa() {
+  clearTimeout(rxRetryTimer);
+  rxRetryTimer = setTimeout(() => {
+    if (!rxAtivo) return;
+    if (rxPeer && !rxPeer.destroyed && !rxPeer.disconnected) {
+      tentarConectar();
+    } else {
+      if (rxPeer) { const p = rxPeer; rxPeer = null; p.destroy(); }
+      criarRxPeer();
+    }
+  }, RETRY_MS);
+}
+
+/* ============================================================
+   TRANSMISSOR
+   ============================================================ */
+
+let txAtivo = false;
+let txPeer = null;
+let txStream = null;
+let txViewers = new Map(); // peerId -> entry
+let txRetryTimer = null;
+let txWatchdog = null;
+let txTentativasId = 0;
+let txAbriuSala = false;
+let txArea = { pontos: [], origem: "" };
+let txAprovados = new Set();   // aparelhos já autorizados nesta sessão
+let txLivres = new Set();      // códigos liberados do GPS
+let txFimTimer = null;
+let wakeLock = null;
+
+function logTx(msg) {
+  $("#tx-log").textContent = msg;
+}
+
+function gpsAtivoNoTx() {
+  return GPS.ATIVO && txArea.pontos.length >= 3;
+}
+
+/* ---- aparelhos liberados do GPS (config.js + este navegador) ---- */
+function carregarLivres() {
+  const lista = new Set();
+  (Array.isArray(SEG.APARELHOS_LIVRES) ? SEG.APARELHOS_LIVRES : [])
+    .forEach((c) => lista.add(String(c).toUpperCase().trim()));
+  try {
+    const salvos = JSON.parse(localStorage.getItem("aparelhos-livres") || "[]");
+    if (Array.isArray(salvos)) salvos.forEach((c) => lista.add(String(c).toUpperCase().trim()));
+  } catch (e) {}
+  lista.delete("");
+  return lista;
+}
+
+function salvarLivres() {
+  const doConfig = new Set(
+    (Array.isArray(SEG.APARELHOS_LIVRES) ? SEG.APARELHOS_LIVRES : [])
+      .map((c) => String(c).toUpperCase().trim())
+  );
+  // guarda só os que foram liberados aqui; os do config.js já vêm no arquivo
+  const proprios = [...txLivres].filter((c) => !doConfig.has(c));
+  try { localStorage.setItem("aparelhos-livres", JSON.stringify(proprios)); } catch (e) {}
+  pintarLivres();
+}
+
+function ehLivre(entry) {
+  return !!entry.codigo && txLivres.has(entry.codigo);
+}
+
+function alternarLivre(entry) {
+  if (!entry.codigo) return;
+  if (txLivres.has(entry.codigo)) txLivres.delete(entry.codigo);
+  else txLivres.add(entry.codigo);
+  salvarLivres();
+  entry.gpsPedido = false;
+  avaliarReceptor(entry);
+}
+
+function pintarLivres() {
+  const bloco = $("#tx-livres-bloco");
+  const ul = $("#tx-livres");
+  if (!bloco || !ul) return;
+  const lista = [...txLivres].sort();
+  bloco.classList.toggle("hidden", !lista.length);
+  ul.textContent = "";
+  lista.forEach((codigo) => {
+    const li = document.createElement("li");
+    const span = document.createElement("span");
+    span.textContent = codigo;
+    li.appendChild(span);
+    li.appendChild(botaoLista("Remover", "btn-mini btn-mini-no", () => {
+      txLivres.delete(codigo);
+      salvarLivres();
+      txViewers.forEach((e) => {
+        if (e.codigo === codigo) { e.gpsPedido = false; avaliarReceptor(e); }
+      });
+    }));
+    ul.appendChild(li);
+  });
+}
+
+async function virarTransmissor() {
+  const digitada = $("#rx-sala-input").value.trim();
+  if (digitada && digitada !== salaAtual) {
+    salaAtual = digitada;
+    history.replaceState(null, "", linkDaSala(salaAtual));
+  }
+
+  if (rxAoVivo || rxBloqueado || (rxConn && rxConn.open)) {
+    logRx('Já tem alguém transmitindo na sala "' + salaAtual + '". Peça para ele parar ou use outro nome de sala.');
+    return;
+  }
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    const msg = !window.isSecureContext
+      ? "A página não está em HTTPS — abra pelo link https:// do GitHub Pages."
+      : "Este navegador/dispositivo não permite compartilhar a tela (celulares e tablets não suportam).\nTransmita a partir de um PC com Chrome ou Edge.";
+    logRx(msg);
+    alert(msg);
+    return;
+  }
+
+  logRx("Abrindo a janela de escolha da tela...");
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 30 } },
+      audio: false, // somente vídeo
+    });
+  } catch (err) {
+    if (err.name === "NotAllowedError" || err.name === "AbortError") {
+      logRx(
+        "A captura de tela foi cancelada ou bloqueada (" + err.name + ").\n" +
+        "Se você não cancelou: clique no cadeado ao lado do endereço → Configurações do site → permita 'Compartilhar tela'."
+      );
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+    } catch (err2) {
+      const msg = "Não foi possível capturar a tela: " + err2.name + " — " + err2.message;
+      logRx(msg);
+      alert(msg);
+      return;
+    }
+  }
+  logRx("");
+
+  pararReceptor();
+
+  // segurança: descarta qualquer faixa de áudio que o sistema entregue
+  stream.getAudioTracks().forEach((t) => { t.stop(); stream.removeTrack(t); });
+
+  txStream = stream;
+  txAtivo = true;
+  txTentativasId = 0;
+  txAbriuSala = false;
+  txArea = areaDoTransmissor();
+  txStream.getVideoTracks()[0].addEventListener("ended", () => pararTransmissor());
+
+  mostrarTela("tx");
+  $("#tx-sala-nome").textContent = salaAtual;
+  $("#tx-preview").srcObject = txStream;
+  const link = linkDaSala(salaAtual);
+  $("#tx-link-output").value = link;
+  // QR gerado dentro da própria página: o link não é enviado a
+  // nenhum serviço externo de geração de QR code.
+  const canvas = $("#tx-qr");
+  if (!QR.desenhar(canvas, link, { tamanho: 232, margem: 3 })) {
+    canvas.classList.add("hidden");
+  }
+  logTx("");
+  mostrarInfoArea();
+  atualizarListaReceptores();
+
+  txAprovados = new Set();
+  txLivres = carregarLivres();
+  pintarLivres();
+  clearTimeout(txFimTimer);
+  if (SEG.ENCERRAR_APOS_MIN > 0) {
+    txFimTimer = setTimeout(
+      () => pararTransmissor("Transmissão encerrada automaticamente após " + SEG.ENCERRAR_APOS_MIN + " minutos."),
+      SEG.ENCERRAR_APOS_MIN * 60000
+    );
+  }
+
+  pedirWakeLock();
+  clearInterval(txWatchdog);
+  txWatchdog = setInterval(verificarReceptoresParados, 2000);
+  criarTxPeer();
+}
+
+function mostrarInfoArea() {
+  const el = $("#tx-area-info");
+  if (!GPS.ATIVO) {
+    el.textContent = "Restrição por localização desligada (config.js → GPS.ATIVO = false). Qualquer pessoa com o link pode assistir.";
+    el.className = "area-info area-off";
+  } else if (txArea.pontos.length < 3) {
+    el.textContent = "Área não definida — qualquer pessoa com o link pode assistir. Marque a área autorizada.";
+    el.className = "area-info area-warn";
+  } else {
+    el.textContent =
+      "Ativa — somente aparelhos dentro da área (" + txArea.pontos.length + " pontos, " + txArea.origem + ") " +
+      "com GPS de até ±" + GPS.PRECISAO_MAX_M + " m.";
+    el.className = "area-info area-on";
+  }
+}
+
+function criarTxPeer() {
+  if (!txAtivo) return;
+  clearTimeout(txRetryTimer);
+  setStatus("abrindo sala...", "warn");
+
+  const peer = new Peer(salaAtual, PEER_CONFIG);
+  txPeer = peer;
+
+  peer.on("open", () => {
+    if (peer !== txPeer) return;
+    txAbriuSala = true;
+    txTentativasId = 0;
+    setStatus("transmitindo", "ok");
+    logTx('Sala "' + salaAtual + '" no ar. Aguardando receptores...');
+  });
+
+  // VIA ÚNICA: o transmissor nunca aceita mídia de ninguém.
+  // Qualquer chamada recebida é fechada sem ser atendida.
+  peer.on("call", (chamada) => {
+    try { chamada.close(); } catch (e) {}
+    logTx("Uma tentativa de enviar mídia para este PC foi recusada.");
+  });
+
+  // o receptor nunca pede câmera nem microfone; nada é capturado aqui
+
+  peer.on("connection", (conn) => {
+    conn.on("open", () => {
+      if (!txAtivo || !txStream || peer !== txPeer) return;
+
+      const antigo = txViewers.get(conn.peer);
+      if (antigo) removerReceptor(antigo);
+
+      if (txViewers.size >= SEG.MAX_RECEPTORES) {
+        try {
+          conn.send({ tipo: "bloqueado", motivo: "Limite de aparelhos conectados atingido." });
+          setTimeout(() => conn.close(), 500);
+        } catch (e) {}
+        return;
+      }
+
+      const entry = {
+        id: conn.peer,
+        conn,
+        call: null,
+        estado: "aguardando",
+        detalhe: "",
+        ultimaMsg: Date.now(),
+        janelaMsg: Date.now(),
+        contaMsg: 0,
+        codigo: "",
+        dentroArea: !gpsAtivoNoTx(),
+        aprovado: !SEG.EXIGIR_APROVACAO || (SEG.LEMBRAR_APROVACAO && txAprovados.has(conn.peer)),
+      };
+      txViewers.set(conn.peer, entry);
+      avaliarReceptor(entry);
+    });
+
+    conn.on("data", (msg) => {
+      const entry = txViewers.get(conn.peer);
+      if (!entry || entry.conn !== conn) return;
+      if (!dentroDoLimite(entry)) return;
+      tratarMensagemTx(entry, msg);
+    });
+
+    conn.on("close", () => {
+      const entry = txViewers.get(conn.peer);
+      if (entry && entry.conn === conn) removerReceptor(entry);
+    });
+    conn.on("error", () => {
+      const entry = txViewers.get(conn.peer);
+      if (entry && entry.conn === conn) removerReceptor(entry);
+    });
+  });
+
+  peer.on("disconnected", () => {
+    if (!txAtivo || peer !== txPeer || peer.destroyed) return;
+    setStatus("reconectando...", "warn");
+    setTimeout(() => {
+      if (txAtivo && peer === txPeer && !peer.destroyed && peer.disconnected) {
+        peer.reconnect();
+      }
+    }, 1000);
+  });
+
+  peer.on("error", (err) => {
+    if (peer !== txPeer) return;
+
+    if (err.type === "invalid-id") {
+      pararTransmissor('Nome de sala inválido ("' + salaAtual + '"). Use só letras, números e hífen.');
+      return;
+    }
+
+    if (err.type === "unavailable-id") {
+      txTentativasId++;
+      if (!txAbriuSala && txTentativasId >= TX_MAX_TENTATIVAS_ID) {
+        pararTransmissor('Já tem outro transmissor usando a sala "' + salaAtual + '". Use outro nome de sala.');
+        return;
+      }
+      logTx("Nome da sala ainda ocupado (talvez a sessão anterior). Tentando de novo...");
+    } else if (FATAL_ERRORS.includes(err.type)) {
+      logTx("Conexão com o servidor caiu (" + err.type + "). Tentando de novo...");
+    } else {
+      logTx("Aviso: " + err.type);
+      return;
+    }
+
+    setStatus("tentando...", "warn");
+    txPeer = null;
+    peer.destroy();
+    txViewers.forEach(removerReceptor);
+    txRetryTimer = setTimeout(criarTxPeer, RETRY_MS);
+  });
+}
+
+// limite de mensagens por minuto — protege contra inundação
+function dentroDoLimite(entry) {
+  const agora = Date.now();
+  if (agora - entry.janelaMsg > 60000) {
+    entry.janelaMsg = agora;
+    entry.contaMsg = 0;
+  }
+  entry.contaMsg++;
+  if (entry.contaMsg > SEG.MSG_MAX_POR_MIN) {
+    logTx("Aparelho desconectado por excesso de mensagens.");
+    removerReceptor(entry);
+    return false;
+  }
+  return true;
+}
+
+// Só estes dois tipos de mensagem são aceitos. Qualquer outra coisa
+// que chegue pelo canal de dados é descartada sem ser interpretada.
+function tratarMensagemTx(entry, msg) {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
+
+  if (msg.tipo === "pos") {
+    if (!ehNumero(msg.lat) || !ehNumero(msg.lng)) return;
+    if (msg.lat < -90 || msg.lat > 90 || msg.lng < -180 || msg.lng > 180) return;
+    if (!ehNumero(msg.precisao) || msg.precisao < 0) return;
+    avaliarPosicao(entry, msg);
+    return;
+  }
+
+  if (msg.tipo === "ola") {
+    entry.ultimaMsg = Date.now();
+    const codigo = textoCurto(msg.codigo, 12).toUpperCase().replace(/[^A-Z0-9-]/g, "");
+    if (codigo) {
+      entry.codigo = codigo;
+      avaliarReceptor(entry);
+    }
+    return;
+  }
+
+  if (msg.tipo === "semVideo") {
+    entry.ultimaMsg = Date.now();
+    entry.tentativasVideo = (entry.tentativasVideo || 0) + 1;
+    if (entry.estado === "assistindo" && entry.tentativasVideo <= MAX_TENTATIVAS_VIDEO) {
+      logTx("Reenviando o vídeo para " + entry.id.slice(0, 6).toUpperCase() +
+            " (tentativa " + entry.tentativasVideo + ").");
+      if (entry.call) { const c = entry.call; entry.call = null; c.close(); }
+      setTimeout(() => {
+        if (txAtivo && txViewers.get(entry.id) === entry) liberarReceptor(entry);
+      }, 700);
+    }
+    return;
+  }
+
+  if (msg.tipo === "gpsErro") {
+    entry.ultimaMsg = Date.now();
+    entry.dentroArea = false;
+    entry.detalhe = textoCurto(msg.motivo, 60) || "sem GPS";
+    avaliarReceptor(entry, "Sem GPS: " + entry.detalhe + ".");
+  }
+}
+
+function avaliarPosicao(entry, msg) {
+  entry.ultimaMsg = Date.now();
+  const lat = msg.lat, lng = msg.lng;
+  const precisao = Math.round(msg.precisao);
+  const idade = ehNumero(msg.idadeMs) ? msg.idadeMs : 0;
+
+  if (idade > GPS.TIMEOUT_MS) {
+    entry.dentroArea = false;
+    entry.detalhe = "posição antiga";
+    avaliarReceptor(entry, "Localização desatualizada. Deixe a página aberta na tela.");
+    return;
+  }
+  if (!(precisao <= GPS.PRECISAO_MAX_M)) {
+    entry.dentroArea = false;
+    entry.detalhe = "GPS fraco ±" + precisao + " m";
+    avaliarReceptor(entry, "Sinal de GPS fraco (±" + precisao + " m). Vá para um lugar mais aberto ou ative a localização precisa.");
+    return;
+  }
+  if (!dentroDoPoligono(lat, lng, txArea.pontos)) {
+    const d = Math.round(distanciaAteBorda(lat, lng, txArea.pontos));
+    entry.dentroArea = false;
+    entry.detalhe = "fora (" + d + " m)";
+    avaliarReceptor(entry, "Você está fora da área autorizada (≈" + d + " m da borda).");
+    return;
+  }
+
+  entry.dentroArea = true;
+  entry.detalhe = "dentro ±" + precisao + " m";
+  avaliarReceptor(entry);
+}
+
+/* Decide o estado de um receptor a partir de duas condições
+   independentes: autorização do operador e posição dentro da área.
+   A imagem só é enviada quando as duas valem. */
+function avaliarReceptor(entry, motivoArea) {
+  if (!txAtivo || !txPeer || !txStream) return;
+
+  if (!entry.aprovado) {
+    entry.estado = "aguardando autorização";
+    if (entry.call) { const c = entry.call; entry.call = null; c.close(); }
+    enviarAoReceptor(entry, {
+      tipo: "bloqueado",
+      modo: "espera",
+      motivo: "Aguardando o operador do supervisório autorizar este aparelho.",
+    });
+    atualizarListaReceptores();
+    return;
+  }
+
+  if (gpsAtivoNoTx() && ehLivre(entry)) {
+    entry.detalhe = "liberado sem GPS";
+    liberarReceptor(entry);
+    return;
+  }
+
+  if (gpsAtivoNoTx()) {
+    if (!entry.gpsPedido) {
+      entry.gpsPedido = true;
+      entry.estado = "aguardando GPS";
+      enviarAoReceptor(entry, {
+        tipo: "exigeGps",
+        intervaloMs: GPS.INTERVALO_MS,
+        precisaoMaxM: GPS.PRECISAO_MAX_M,
+      });
+      atualizarListaReceptores();
+      return;
+    }
+    if (!entry.dentroArea) {
+      entry.estado = "bloqueado";
+      if (entry.call) { const c = entry.call; entry.call = null; c.close(); }
+      enviarAoReceptor(entry, {
+        tipo: "bloqueado",
+        modo: "bloqueio",
+        motivo: motivoArea || "Fora da área autorizada.",
+      });
+      atualizarListaReceptores();
+      return;
+    }
+  }
+
+  liberarReceptor(entry);
+}
+
+function enviarAoReceptor(entry, msg) {
+  try {
+    if (entry.conn && entry.conn.open) entry.conn.send(msg);
+  } catch (e) {}
+}
+
+function liberarReceptor(entry) {
+  if (!txAtivo || !txPeer || !txStream) return;
+  const estavaLiberado = entry.estado === "assistindo";
+  entry.estado = "assistindo";
+
+  if (!entry.call) {
+    enviarAoReceptor(entry, { tipo: "liberado" });
+    const call = txPeer.call(entry.id, txStream);
+    entry.call = call;
+    const fim = () => {
+      if (entry.call === call) {
+        entry.call = null;
+        if (entry.estado === "assistindo") entry.estado = "reconectando";
+        atualizarListaReceptores();
+      }
+    };
+    call.on("close", fim);
+    call.on("error", fim);
+  } else if (!estavaLiberado) {
+    enviarAoReceptor(entry, { tipo: "liberado" });
+  }
+  atualizarListaReceptores();
+}
+
+function autorizarReceptor(entry) {
+  entry.aprovado = true;
+  if (SEG.LEMBRAR_APROVACAO) txAprovados.add(entry.id);
+  avaliarReceptor(entry);
+}
+
+function recusarReceptor(entry) {
+  txAprovados.delete(entry.id);
+  enviarAoReceptor(entry, { tipo: "bloqueado", motivo: "Acesso não autorizado pelo operador." });
+  setTimeout(() => removerReceptor(entry), 400);
+}
+
+function removerReceptor(entry) {
+  if (entry.call) { const c = entry.call; entry.call = null; c.close(); }
+  try { if (entry.conn && entry.conn.open) entry.conn.close(); } catch (e) {}
+  if (txViewers.get(entry.id) === entry) txViewers.delete(entry.id);
+  atualizarListaReceptores();
+}
+
+// receptor parou de mandar posição (fechou o app, tela apagou, tirou o GPS)
+function verificarReceptoresParados() {
+  if (!gpsAtivoNoTx()) return;
+  const agora = Date.now();
+  txViewers.forEach((entry) => {
+    if (!entry.aprovado) return;
+    if (agora - entry.ultimaMsg > GPS.TIMEOUT_MS && entry.dentroArea) {
+      entry.dentroArea = false;
+      entry.detalhe = "sem posição";
+      avaliarReceptor(entry, "Sem atualização da localização. Mantenha a página aberta e o GPS ligado.");
+    }
+  });
+}
+
+function atualizarListaReceptores() {
+  const lista = [...txViewers.values()];
+  const assistindo = lista.filter((e) => e.estado === "assistindo").length;
+  const pendentes = lista.filter((e) => !e.aprovado).length;
+  const bloqueados = lista.filter((e) => e.aprovado && e.estado === "bloqueado").length;
+  $("#m-assistindo").textContent = assistindo;
+  $("#m-bloqueados").textContent = bloqueados;
+  $("#m-conectados").textContent = lista.length;
+  $("#tx-viewer-count").textContent = assistindo + "/" + lista.length;
+
+  const aviso = $("#tx-pendentes");
+  if (aviso) {
+    aviso.textContent = pendentes
+      ? pendentes + (pendentes === 1 ? " aparelho aguardando sua autorização" : " aparelhos aguardando sua autorização")
+      : "";
+    aviso.classList.toggle("hidden", !pendentes);
+  }
+
+  const ul = $("#tx-viewer-list");
+  ul.textContent = "";
+  if (!lista.length) {
+    const li = document.createElement("li");
+    li.className = "viewer-vazio";
+    li.textContent = "Nenhum aparelho conectado. Envie o link ou o QR code.";
+    ul.appendChild(li);
+    return;
+  }
+
+  lista.forEach((e) => {
+    const li = document.createElement("li");
+
+    const info = document.createElement("div");
+    info.className = "viewer-id";
+    info.appendChild(icone("#i-celular"));
+
+    const nome = document.createElement("div");
+    // texto puro: nada vindo da rede é interpretado como HTML
+    nome.textContent = "Aparelho " + (e.codigo || e.id.slice(0, 6).toUpperCase());
+    if (e.detalhe) {
+      const d = document.createElement("span");
+      d.className = "viewer-detalhe";
+      d.textContent = e.detalhe;
+      nome.appendChild(d);
+    }
+    info.appendChild(nome);
+    li.appendChild(info);
+
+    const acoes = document.createElement("div");
+    acoes.className = "viewer-acoes";
+
+    if (!e.aprovado) {
+      acoes.appendChild(botaoLista("Autorizar", "btn-mini btn-mini-ok", () => autorizarReceptor(e)));
+      acoes.appendChild(botaoLista("Recusar", "btn-mini btn-mini-no", () => recusarReceptor(e)));
+    } else {
+      const pill = document.createElement("span");
+      const cls = e.estado === "assistindo" ? "pill-ok" : e.estado === "bloqueado" ? "pill-block" : "pill-wait";
+      pill.className = "pill " + cls;
+      pill.textContent = e.estado;
+      acoes.appendChild(pill);
+      if (gpsAtivoNoTx() && e.codigo) {
+        const livre = ehLivre(e);
+        acoes.appendChild(botaoLista(
+          livre ? "Exigir GPS" : "Sem GPS",
+          "btn-mini " + (livre ? "btn-mini-livre" : ""),
+          () => alternarLivre(e)
+        ));
+      }
+      acoes.appendChild(botaoLista("Encerrar", "btn-mini btn-mini-no", () => recusarReceptor(e)));
+    }
+
+    li.appendChild(acoes);
+    ul.appendChild(li);
+  });
+}
+
+function icone(href) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", href);
+  svg.appendChild(use);
+  return svg;
+}
+
+function botaoLista(texto, classe, aoClicar) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = classe;
+  b.textContent = texto;
+  b.addEventListener("click", aoClicar);
+  return b;
+}
+
+function pararTransmissor(mensagem) {
+  if (!txAtivo) return;
+  txAtivo = false;
+  clearTimeout(txRetryTimer);
+  clearTimeout(txFimTimer);
+  clearInterval(txWatchdog);
+  txViewers.forEach(removerReceptor);
+  txViewers.clear();
+  if (txStream) {
+    txStream.getTracks().forEach((t) => t.stop());
+    txStream = null;
+  }
+  if (txPeer) { const p = txPeer; txPeer = null; p.destroy(); }
+  $("#tx-preview").srcObject = null;
+  liberarWakeLock();
+
+  iniciarReceptor();
+  logRx(typeof mensagem === "string" ? mensagem : "Você parou de transmitir.");
+}
+
+async function pedirWakeLock() {
+  try {
+    if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+  } catch (e) {}
+}
+function liberarWakeLock() {
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+}
+document.addEventListener("visibilitychange", () => {
+  if (txAtivo && document.visibilityState === "visible") pedirWakeLock();
+});
+
+/* ============================================================
+   BOTÕES
+   ============================================================ */
+
+$("#rx-sala-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  trocarSala($("#rx-sala-input").value);
+  $("#rx-sala-form").classList.add("hidden");
+});
+$("#btn-rx-padrao").addEventListener("click", () => {
+  trocarSala(SALA_PADRAO);
+  $("#rx-sala-form").classList.add("hidden");
+});
+$("#btn-sala-chip").addEventListener("click", () => {
+  const f = $("#rx-sala-form");
+  f.classList.toggle("hidden");
+  if (!f.classList.contains("hidden")) $("#rx-sala-input").focus();
+});
+if (!PODE_TRANSMITIR) $("#btn-rx-tx").classList.add("hidden");
+$("#btn-rx-tx").addEventListener("click", virarTransmissor);
+$("#btn-overlay-tx").addEventListener("click", virarTransmissor);
+
+$("#btn-rx-fullscreen").addEventListener("click", () => {
+  const wrap = $("#rx-video-wrap");
+  const video = $("#rx-video");
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (wrap.requestFullscreen) wrap.requestFullscreen();
+  else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iPhone
+});
+
+
+$("#btn-overlay-gps").addEventListener("click", () => {
+  $("#btn-overlay-gps").classList.add("hidden");
+  setRxOverlay("Verificando sua localização\nAguarde o aviso do navegador e toque em Permitir.", false, "gps");
+  rxGpsWatch = null; // força um novo watch, com o gesto do usuário
+  pedirGps(true);
+  clearTimeout(rxGpsGesto);
+  rxGpsGesto = setTimeout(() => {
+    if (!rxUltimaPos && !rxBloqueado) mostrarBotaoGps();
+  }, GPS_GESTO_MS * 2);
+});
+
+$("#diag-box").addEventListener("toggle", pintarDiag);
+$("#btn-diag-copiar").addEventListener("click", () => {
+  const t = textoDiag();
+  navigator.clipboard?.writeText(t).catch(() => {});
+  $("#btn-diag-copiar").textContent = "Diagnóstico copiado";
+  setTimeout(() => { $("#btn-diag-copiar").textContent = "Copiar diagnóstico"; }, 2000);
+});
+
+$("#btn-tx-stop").addEventListener("click", () => pararTransmissor());
+$("#btn-copy-link").addEventListener("click", () => {
+  const input = $("#tx-link-output");
+  input.select();
+  navigator.clipboard?.writeText(input.value).catch(() => {});
+  logTx("Link copiado.");
+});
+
+/* ============================================================
+   ZOOM NO RECEPTOR (pinça, arrastar, dois toques, rodinha)
+   ============================================================ */
+
+const ZOOM_MAX = 8;
+const ZOOM_DUPLO_TOQUE = 2.5;
+
+const zoom = { s: 1, x: 0, y: 0 };
+let pinca = null;
+let arrasto = null;
+let ultimoToque = { t: 0, x: 0, y: 0 };
+
+const zoomWrap = $("#rx-video-wrap");
+const zoomVideo = $("#rx-video");
+
+function limitarZoom() {
+  const w = zoomWrap.clientWidth;
+  const h = zoomWrap.clientHeight;
+  zoom.s = Math.min(ZOOM_MAX, Math.max(1, zoom.s));
+  zoom.x = Math.min(0, Math.max(w - w * zoom.s, zoom.x));
+  zoom.y = Math.min(0, Math.max(h - h * zoom.s, zoom.y));
+}
+
+function aplicarZoom(suave) {
+  limitarZoom();
+  zoomVideo.style.transition = suave ? "transform 0.2s ease" : "none";
+  zoomVideo.style.transform =
+    "translate(" + zoom.x + "px," + zoom.y + "px) scale(" + zoom.s + ")";
+  $("#btn-rx-zoom-reset").classList.toggle("hidden", zoom.s <= 1.01);
+}
+
+function zoomNoPonto(novaEscala, px, py, suave) {
+  const cx = (px - zoom.x) / zoom.s;
+  const cy = (py - zoom.y) / zoom.s;
+  zoom.s = Math.min(ZOOM_MAX, Math.max(1, novaEscala));
+  zoom.x = px - cx * zoom.s;
+  zoom.y = py - cy * zoom.s;
+  aplicarZoom(suave);
+}
+
+function resetZoom() {
+  zoom.s = 1; zoom.x = 0; zoom.y = 0;
+  aplicarZoom(true);
+}
+
+function pontoRelativo(ev) {
+  const r = zoomWrap.getBoundingClientRect();
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+}
+function distancia(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+function meio(a, b) { return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
+
+/* ----------------------------------------------------------------
+   Gestos de toque (iPhone e Android).
+   Usa eventos de toque em vez de ponteiro: no Safari do iPhone,
+   capturar o primeiro dedo impedia o segundo de chegar, e a pinça
+   não funcionava — só sobrava o zoom do toque duplo.
+   ---------------------------------------------------------------- */
+
+function pontosDoToque(ev) {
+  const r = zoomWrap.getBoundingClientRect();
+  return Array.from(ev.touches).map((t) => ({ x: t.clientX - r.left, y: t.clientY - r.top }));
+}
+
+zoomWrap.addEventListener("touchstart", (ev) => {
+  if (!rxAoVivo) return;
+  ev.preventDefault(); // impede o zoom da própria página no iPhone
+  const p = pontosDoToque(ev);
+
+  if (p.length >= 2) {
+    pinca = { dist: distancia(p[0], p[1]), s: zoom.s, x: zoom.x, y: zoom.y, meio: meio(p[0], p[1]) };
+    arrasto = null;
+  } else if (p.length === 1) {
+    arrasto = { px: p[0].x, py: p[0].y, x: zoom.x, y: zoom.y, moveu: false };
+    pinca = null;
+  }
+}, { passive: false });
+
+zoomWrap.addEventListener("touchmove", (ev) => {
+  if (!rxAoVivo) return;
+  ev.preventDefault();
+  const p = pontosDoToque(ev);
+
+  if (p.length >= 2 && pinca) {
+    const m = meio(p[0], p[1]);
+    const escala = Math.min(ZOOM_MAX, Math.max(1, pinca.s * distancia(p[0], p[1]) / pinca.dist));
+    const cx = (pinca.meio.x - pinca.x) / pinca.s;
+    const cy = (pinca.meio.y - pinca.y) / pinca.s;
+    zoom.s = escala;
+    zoom.x = m.x - cx * escala;
+    zoom.y = m.y - cy * escala;
+    aplicarZoom(false);
+  } else if (p.length === 1 && arrasto) {
+    if (Math.abs(p[0].x - arrasto.px) + Math.abs(p[0].y - arrasto.py) > 4) arrasto.moveu = true;
+    if (zoom.s > 1) {
+      zoom.x = arrasto.x + (p[0].x - arrasto.px);
+      zoom.y = arrasto.y + (p[0].y - arrasto.py);
+      aplicarZoom(false);
+    }
+  }
+}, { passive: false });
+
+function fimDoToque(ev) {
+  if (!rxAoVivo) return;
+  const restantes = ev.touches ? ev.touches.length : 0;
+
+  if (restantes >= 2) return;
+  if (restantes === 1) {
+    // sobrou um dedo depois da pinça: segue arrastando a partir dele
+    const p = pontosDoToque(ev)[0];
+    arrasto = { px: p.x, py: p.y, x: zoom.x, y: zoom.y, moveu: true };
+    pinca = null;
+    return;
+  }
+
+  const eraToqueSimples = arrasto && !arrasto.moveu && !pinca;
+  const ponto = ev.changedTouches && ev.changedTouches[0];
+  pinca = null;
+  arrasto = null;
+
+  if (eraToqueSimples && ponto) {
+    const r = zoomWrap.getBoundingClientRect();
+    const p = { x: ponto.clientX - r.left, y: ponto.clientY - r.top };
+    const agora = Date.now();
+    if (agora - ultimoToque.t < 300 &&
+        Math.hypot(p.x - ultimoToque.x, p.y - ultimoToque.y) < 40) {
+      if (zoom.s > 1.01) resetZoom();
+      else zoomNoPonto(ZOOM_DUPLO_TOQUE, p.x, p.y, true);
+      ultimoToque.t = 0;
+    } else {
+      ultimoToque = { t: agora, x: p.x, y: p.y };
+    }
+  }
+}
+zoomWrap.addEventListener("touchend", fimDoToque);
+zoomWrap.addEventListener("touchcancel", fimDoToque);
+
+// Safari do iPhone: bloqueia o zoom da página sobre o vídeo
+["gesturestart", "gesturechange", "gestureend"].forEach((nome) => {
+  zoomWrap.addEventListener(nome, (ev) => ev.preventDefault());
+});
+
+/* ---- mouse (PC) ---- */
+zoomWrap.addEventListener("mousedown", (ev) => {
+  if (!rxAoVivo) return;
+  const r = zoomWrap.getBoundingClientRect();
+  arrasto = { px: ev.clientX - r.left, py: ev.clientY - r.top, x: zoom.x, y: zoom.y, moveu: false };
+});
+
+window.addEventListener("mousemove", (ev) => {
+  if (!rxAoVivo || !arrasto || zoom.s <= 1) return;
+  const r = zoomWrap.getBoundingClientRect();
+  const p = { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  if (Math.abs(p.x - arrasto.px) + Math.abs(p.y - arrasto.py) > 4) arrasto.moveu = true;
+  zoom.x = arrasto.x + (p.x - arrasto.px);
+  zoom.y = arrasto.y + (p.y - arrasto.py);
+  aplicarZoom(false);
+});
+
+window.addEventListener("mouseup", () => { arrasto = null; });
+
+zoomWrap.addEventListener("dblclick", (ev) => {
+  if (!rxAoVivo) return;
+  const r = zoomWrap.getBoundingClientRect();
+  const p = { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  if (zoom.s > 1.01) resetZoom();
+  else zoomNoPonto(ZOOM_DUPLO_TOQUE, p.x, p.y, true);
+});
+
+zoomWrap.addEventListener("wheel", (ev) => {
+  if (!rxAoVivo) return;
+  ev.preventDefault();
+  const r = zoomWrap.getBoundingClientRect();
+  zoomNoPonto(zoom.s * (ev.deltaY < 0 ? 1.15 : 1 / 1.15), ev.clientX - r.left, ev.clientY - r.top, false);
+}, { passive: false });
+
+$("#btn-rx-zoom-reset").addEventListener("click", resetZoom);
+window.addEventListener("resize", () => aplicarZoom(false));
+document.addEventListener("fullscreenchange", () => resetZoom());
+
+/* ============================================================
+   INÍCIO
+   ============================================================ */
+
+(function init() {
+  if (EH_APP_EMBUTIDO) {
+    logRx("Esta página está aberta dentro de outro aplicativo. Para a localização e o vídeo funcionarem no iPhone, abra o link no Safari (menu ··· → Abrir no Safari).");
+  }
+  const params = new URLSearchParams(window.location.search);
+  salaAtual = (params.get("id") || params.get("sala") || SALA_PADRAO).trim();
+  iniciarReceptor();
+})();
+
+window.addEventListener("beforeunload", () => {
+  rxAtivo = false;
+  txAtivo = false;
+  pararGpsRx();
+  if (txPeer) txPeer.destroy();
+  if (rxPeer) rxPeer.destroy();
+});
+
+/* ---- fallback do logo (sem onerror inline, por causa da CSP) ---- */
+(function logoFallback() {
+  const img = $("#brand-logo");
+  if (!img) return;
+  img.addEventListener("error", () => {
+    img.parentNode.remove();
+    const nome = $("#brand-nome");
+    if (nome) nome.classList.remove("hidden");
+  });
+})();
+
+/* ---- proteção contra enquadramento em outro site (clickjacking) ----
+   O GitHub Pages não permite definir cabeçalhos HTTP, então a checagem
+   é feita aqui: se a página for aberta dentro de um iframe de outro
+   site, o conteúdo não é exibido. ---- */
+(function antiEnquadramento() {
+  try {
+    if (window.top !== window.self) {
+      document.documentElement.textContent =
+        "Esta página não pode ser exibida dentro de outro site.";
+      window.top.location = window.self.location;
+    }
+  } catch (e) {
+    document.documentElement.textContent =
+      "Esta página não pode ser exibida dentro de outro site.";
+  }
+})();

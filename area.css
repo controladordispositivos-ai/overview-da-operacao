@@ -1,0 +1,66 @@
+.area-layout {
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    gap: 14px;
+    padding: 16px;
+    width: 100%;
+    max-width: 1400px;
+    margin: 0 auto;
+  }
+  #mapa {
+    height: calc(100dvh - 100px);
+    min-height: 420px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+  }
+  .painel { display: flex; flex-direction: column; gap: 10px; }
+  .painel .card { max-width: none; padding: 16px; }
+  .painel h3 {
+    margin: 0 0 8px; font-size: 0.78rem; font-weight: 700; color: var(--verde-escuro);
+    text-transform: uppercase; letter-spacing: 0.08em;
+  }
+  .painel .btn { width: 100%; margin-top: 6px; }
+  .linha-btn { display: flex; gap: 6px; }
+  .linha-btn .btn { flex: 1; }
+  textarea {
+    width: 100%;
+    min-height: 110px;
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    font-family: Consolas, monospace;
+    font-size: 0.75rem;
+    resize: vertical;
+  }
+  .medidas { font-size: 0.85rem; color: var(--text-dim); }
+  .resultado { font-size: 0.85rem; margin-top: 8px; white-space: pre-line; }
+  .resultado:empty { display: none; }
+  .resultado { padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+  .ok { color: #17663b; background: var(--ok-bg); border-color: #bfe5cf; }
+  .ruim { color: var(--danger); background: var(--danger-bg); border-color: #f0c4c4; }
+  .num-vertice {
+    background: #007e7a; color: #fff; border: 2px solid #ecb11f;
+    border-radius: 50%; width: 22px; height: 22px; line-height: 18px;
+    text-align: center; font-size: 11px; font-weight: 700;
+    box-shadow: 0 1px 4px rgba(0,0,0,.5);
+  }
+  @media (max-width: 900px) {
+    .area-layout { grid-template-columns: 1fr; }
+    #mapa { height: 60vh; }
+  }
+
+.topbar-largo { max-width: 1400px; }
+.hint-topo { margin-top: 0; }
+
+.num-primeiro {
+  width: 30px; height: 30px; line-height: 26px;
+  font-size: 13px;
+  background: #ecb11f; color: #2b2200;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 3px rgba(236,177,31,.35), 0 1px 4px rgba(0,0,0,.5);
+  cursor: pointer;
+}
+.medidas-ok { color: #17663b; font-weight: 600; }
+.hidden { display: none !important; }

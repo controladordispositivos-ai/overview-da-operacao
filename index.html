@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta name="referrer" content="no-referrer">
+<!-- Política de segurança de conteúdo: a página só carrega código do
+     próprio site e do CDN do PeerJS (com hash fixo), só fala com o
+     servidor de sinalização, não pode ser embutida em outro site e
+     não envia dados a formulários externos. -->
+<meta http-equiv="Content-Security-Policy" content="
+  default-src 'none';
+  script-src 'self' https://unpkg.com;
+  style-src 'self';
+  img-src 'self' data:;
+  media-src 'self' blob: mediastream:;
+  connect-src 'self' https://0.peerjs.com wss://0.peerjs.com;
+  base-uri 'none';
+  form-action 'none';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#005f5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Overview da Planta · Vale</title>
+<link rel="icon" href="logo-vale.png" type="image/png">
+<link rel="apple-touch-icon" href="logo-vale.png">
+<link rel="stylesheet" href="style.css?v=202612211947">
+</head>
+<body>
+
+  <!-- ícones (desenho próprio, traço simples) -->
+  <svg class="sprite-icones" width="0" height="0" aria-hidden="true">
+    <defs>
+      <symbol id="i-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+      <symbol id="i-zoom-out" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6"/></symbol>
+      <symbol id="i-monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></symbol>
+      <symbol id="i-bloqueio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/></symbol>
+      <symbol id="i-carregando" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3a9 9 0 1 1-9 9"/></symbol>
+      <symbol id="i-relogio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+      <symbol id="i-copiar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+      <symbol id="i-pessoas" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></symbol>
+      <symbol id="i-celular" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></symbol>
+      <symbol id="i-parar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+      <symbol id="i-mapa" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4L3 6.5v13.5L9 17.5l6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/></symbol>
+      <symbol id="i-editar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+      <symbol id="i-gesto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./">
+        <!-- Coloque o logo oficial na pasta como logo-vale.svg; sem ele, aparece o nome -->
+        <span class="brand-logo-box sem-fundo"><img id="brand-logo" class="brand-logo" src="logo-vale-branco.png" alt="Vale"></span>
+        <span id="brand-nome" class="brand-nome hidden">Vale</span>
+        <span class="brand-sep"></span>
+        <span class="brand-titulo">
+          <strong>Overview da Planta</strong>
+          <span>Supervisão remota</span>
+        </span>
+      </a>
+      <div class="topbar-fim">
+        <span id="status-badge" class="badge badge-off">desconectado</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- ===================== RECEPTOR (tela inicial) ===================== -->
+    <section id="screen-rx" class="screen hidden">
+
+      <div class="rx-topo">
+        <button type="button" id="btn-sala-chip" class="sala-chip" title="Trocar sala">
+          <svg><use href="#i-link"/></svg>
+          Sala <strong id="sala-chip-nome"></strong>
+          <svg><use href="#i-editar"/></svg>
+        </button>
+      </div>
+
+      <form id="rx-sala-form" class="id-row rx-sala-row hidden">
+        <input id="rx-sala-input" type="text" placeholder="nome da sala" autocomplete="off" spellcheck="false" aria-label="Nome da sala">
+        <button type="submit" class="btn btn-primary">Conectar</button>
+        <button type="button" id="btn-rx-padrao" class="btn btn-ghost" title="Voltar para a sala padrão">Padrão</button>
+      </form>
+
+      <div class="palco">
+        <div id="rx-video-wrap">
+          <video id="rx-video" autoplay playsinline muted disablepictureinpicture></video>
+          <div id="rx-overlay" class="rx-overlay" data-tipo="load">
+            <div class="overlay-conteudo">
+              <div class="overlay-icone">
+                <svg class="ic ic-load"><use href="#i-carregando"/></svg>
+                <svg class="ic ic-wait"><use href="#i-relogio"/></svg>
+                <svg class="ic ic-gps"><use href="#i-pin"/></svg>
+                <svg class="ic ic-block"><use href="#i-bloqueio"/></svg>
+              </div>
+              <p id="rx-overlay-titulo" class="overlay-titulo">Conectando</p>
+              <p id="rx-overlay-text" class="overlay-texto"></p>
+              <button id="btn-overlay-gps" class="btn btn-amarelo hidden">
+                <svg><use href="#i-pin"/></svg> Permitir localização
+              </button>
+              <button id="btn-overlay-tx" class="btn btn-amarelo hidden">
+                <svg><use href="#i-monitor"/></svg> Transmitir a tela deste PC
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="rx-controls">
+          <button id="btn-rx-fullscreen" class="btn" title="Tela cheia">
+            <svg><use href="#i-expand"/></svg><span>Tela cheia</span>
+          </button>
+          <button id="btn-rx-zoom-reset" class="btn hidden" title="Tirar zoom">
+            <svg><use href="#i-zoom-out"/></svg><span>Tirar zoom</span>
+          </button>
+          <button id="btn-rx-tx" class="btn btn-transmitir" title="Transmitir a tela deste PC">
+            <svg><use href="#i-monitor"/></svg><span>Transmitir</span>
+          </button>
+        </div>
+      </div>
+
+      <p class="zoom-hint">
+        <svg><use href="#i-gesto"/></svg>
+        Pinça para ampliar · arraste para mover · dois toques para aproximar ou voltar
+      </p>
+
+      <p id="rx-log" class="log"></p>
+
+      <details id="diag-box" class="diag">
+        <summary>Diagnóstico da conexão</summary>
+        <dl id="diag-lista" class="diag-lista"></dl>
+        <button id="btn-diag-copiar" class="btn btn-secondary">Copiar diagnóstico</button>
+      </details>
+    </section>
+
+    <!-- ===================== TRANSMISSOR ===================== -->
+    <section id="screen-tx" class="screen hidden">
+      <div class="tx-cabecalho">
+        <div>
+          <h2>Transmitindo a tela</h2>
+          <span class="hint">Sala <strong id="tx-sala-nome"></strong> · deixe esta aba aberta; pode minimizar o navegador</span>
+        </div>
+        <span class="ao-vivo">AO VIVO</span>
+      </div>
+
+      <div class="tx-grid">
+        <div class="card">
+          <h3 class="secao-titulo"><svg><use href="#i-monitor"/></svg> Prévia</h3>
+          <video id="tx-preview" autoplay muted playsinline></video>
+
+          <div class="metricas">
+            <div class="metrica verde"><span>Assistindo</span><strong id="m-assistindo">0</strong></div>
+            <div class="metrica vermelho"><span>Bloqueados</span><strong id="m-bloqueados">0</strong></div>
+            <div class="metrica"><span>Conectados</span><strong id="m-conectados">0</strong></div>
+          </div>
+
+          <div class="bloco-parar">
+            <button id="btn-tx-stop" class="btn btn-danger btn-lg">
+              <svg><use href="#i-parar"/></svg> Parar transmissão
+            </button>
+          </div>
+          <p id="tx-log" class="log"></p>
+        </div>
+
+        <div class="tx-lateral">
+          <div class="card share-box">
+            <h3 class="secao-titulo"><svg><use href="#i-link"/></svg> Acesso pelo celular</h3>
+            <div class="id-row">
+              <input id="tx-link-output" type="text" readonly aria-label="Link de acesso">
+              <button id="btn-copy-link" class="btn btn-icone" title="Copiar link"><svg><use href="#i-copiar"/></svg></button>
+            </div>
+            <div class="qr-wrap">
+              <canvas id="tx-qr" class="qr-img" aria-label="QR code do link de acesso"></canvas>
+              <p>Aponte a câmera do celular para o QR code ou envie o link.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="secao-titulo"><svg><use href="#i-pin"/></svg> Área autorizada</h3>
+            <p id="tx-area-info" class="area-info"></p>
+            <a class="btn btn-ghost btn-link-area" href="area.html" target="_blank" rel="noopener">
+              <svg><use href="#i-mapa"/></svg> Marcar / editar a área
+            </a>
+            <div id="tx-livres-bloco" class="livres hidden">
+              <p class="livres-titulo">Liberados sem GPS</p>
+              <ul id="tx-livres" class="livres-lista"></ul>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="secao-titulo"><svg><use href="#i-pessoas"/></svg> Receptores <span id="tx-viewer-count" class="hidden"></span></h3>
+            <p id="tx-pendentes" class="pendentes hidden"></p>
+            <ul id="tx-viewer-list" class="viewer-list"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="rodape">
+    <span><strong>Vale</strong> · Uso interno · Acesso restrito à área operacional</span>
+    <span class="versao">versão 202612211947</span>
+  </footer>
+
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"
+          integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR"
+          crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="qr.js?v=202612211947"></script>
+  <script src="config.js?v=202612211947"></script>
+  <script src="app.js?v=202612211947"></script>
+</body>
+</html>

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="
+  default-src 'none';
+  script-src 'self' https://unpkg.com;
+  style-src 'self' https://unpkg.com;
+  img-src 'self' data: blob: https://server.arcgisonline.com https://*.tile.openstreetmap.org;
+  connect-src 'self';
+  base-uri 'none';
+  form-action 'none';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Área autorizada · Overview da Planta · Vale</title>
+<meta name="theme-color" content="#005f5c">
+<link rel="icon" href="logo-vale.png" type="image/png">
+<link rel="apple-touch-icon" href="logo-vale.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"
+      crossorigin="anonymous" referrerpolicy="no-referrer">
+<link rel="stylesheet" href="area.css?v=202612211947">
+<link rel="stylesheet" href="style.css?v=202612211947">
+
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="topbar-inner topbar-largo">
+      <a class="brand" href="./">
+        <span class="brand-logo-box sem-fundo"><img id="brand-logo" class="brand-logo" src="logo-vale-branco.png" alt="Vale"></span>
+        <span id="brand-nome" class="brand-nome hidden">Vale</span>
+        <span class="brand-sep"></span>
+        <span class="brand-titulo">
+          <strong>Área autorizada</strong>
+          <span>Overview da Planta</span>
+        </span>
+      </a>
+      <div class="topbar-fim">
+        <a href="./" class="btn btn-topo">← Voltar</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="area-layout">
+    <div id="mapa"></div>
+
+    <div class="painel">
+      <div class="card">
+        <h3>1 · Marque os cantos da área</h3>
+        <p class="hint hint-topo">
+          Clique no mapa para marcar cada canto, em sequência, contornando a indústria. A área só fecha quando você clicar de volta no <strong>ponto 1</strong> (o maior). Arraste um ponto para ajustar; clique nos demais para remover.
+        </p>
+        <div class="linha-btn">
+          <button id="btn-desfazer" class="btn btn-secondary">Desfazer</button>
+          <button id="btn-limpar" class="btn btn-secondary">Limpar</button>
+        </div>
+        <button id="btn-fechar" class="btn btn-primary hidden">Fechar a área no ponto 1</button>
+        <button id="btn-reabrir" class="btn btn-secondary hidden">Reabrir para editar</button>
+        <button id="btn-minha-pos-add" class="btn btn-secondary">Adicionar minha posição atual</button>
+        <p class="hint">Com o celular: ande pelo perímetro e toque nesse botão em cada canto.</p>
+        <p id="medidas" class="medidas"></p>
+      </div>
+
+      <div class="card">
+        <h3>Ir para um local</h3>
+        <form id="form-ir" class="id-row">
+          <input id="ir-coord" type="text" placeholder="-20.2856, -40.2420  (cole do Google Maps)">
+          <button class="btn btn-primary" type="submit">Ir</button>
+        </form>
+        <button id="btn-ir-minha" class="btn btn-ghost">Centralizar na minha posição</button>
+      </div>
+
+      <div class="card">
+        <h3>2 · Salve a área</h3>
+        <button id="btn-salvar-local" class="btn btn-primary">Salvar neste navegador (PC transmissor)</button>
+        <button id="btn-apagar-local" class="btn btn-ghost">Apagar a área salva neste navegador</button>
+        <p class="hint">Vale só para o navegador deste PC. Para valer em qualquer PC que transmitir, copie o código abaixo para o <strong>config.js</strong> (campo <code>AREA</code>) e faça o push no GitHub.</p>
+        <textarea id="codigo" readonly></textarea>
+        <button id="btn-copiar" class="btn btn-secondary">Copiar código</button>
+        <p id="msg-salvar" class="resultado"></p>
+      </div>
+
+      <div class="card">
+        <h3>3 · Teste no local</h3>
+        <button id="btn-testar" class="btn btn-amarelo">Estou dentro da área?</button>
+        <p id="resultado-teste" class="resultado"></p>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"
+          crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="config.js?v=202612211947"></script>
+  <script src="area.js?v=202612211947"></script>
+</body>
+</html>
