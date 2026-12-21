@@ -23,6 +23,22 @@ Um link só para todos: `https://SEU-USUARIO.github.io/SEU-REPOSITORIO/`
 - O nome fixo da sala fica na constante `SALA_PADRAO` no topo do `app.js` — use algo pouco óbvio, porque o servidor de sinalização do PeerJS é público.
 - Outra sala por link: `...?id=nome-da-sala`.
 
+## Configurações (aba no transmissor)
+
+Tudo abaixo muda pela aba **Configurações**, na tela do transmissor (ou no botão de engrenagem, no topo), sem mexer no código. A escolha fica salva no navegador daquele PC; os valores do `config.js` são só o ponto de partida.
+
+| Ajuste | O que faz |
+| --- | --- |
+| Máximo de celulares ao mesmo tempo | 1 a 50. Cada celular recebe seu próprio fluxo, então o limite real é a internet de subida e o processador do PC: acima de 10 a 15 a imagem começa a travar. |
+| Pedir autorização para cada celular novo | Desligado (padrão): quem tem o link entra direto. Ligado: cada aparelho espera o operador clicar em Autorizar. |
+| Encerrar a transmissão sozinha após | Em minutos; 0 desliga o limite. |
+| Exigir que o celular esteja dentro da área | Liga ou desliga a checagem por GPS para todos, menos os liberados. |
+| Tempo sem sinal de GPS até cortar a imagem | Em segundos. |
+| Precisão mínima aceita do GPS | Em metros. Leitura pior que isso conta como fora da área. |
+| Celulares liberados sem GPS | Lista de códigos que acessam de qualquer lugar. |
+
+**Celulares com acesso livre:** cada celular mostra um código fixo de 6 caracteres (em "Diagnóstico da conexão", e na tela de espera). Para liberar, digite o código na aba Configurações, ou clique em **Sem GPS** ao lado do aparelho na lista de receptores. Para valer em qualquer PC que transmita, coloque os códigos em `SEG.APARELHOS_LIVRES` no `config.js`.
+
 ## Restrição por área (GPS)
 
 O vídeo só é enviado para receptores **dentro da área permitida** (ex: dentro da indústria).
@@ -54,8 +70,8 @@ Resumo dos controles. A nota técnica completa, para a área de TI, está no doc
 - Não existe canal de comando: o celular não clica, não digita e não controla nada no PC. O que ele recebe é vídeo.
 
 **Controle de acesso**
-- O operador do PC autoriza cada aparelho, um por um (`SEG.EXIGIR_APROVACAO`), e pode encerrar o acesso de qualquer um a qualquer momento.
-- Limite de aparelhos simultâneos (`SEG.MAX_RECEPTORES`) e encerramento automático por tempo (`SEG.ENCERRAR_APOS_MIN`).
+- Por padrão, qualquer celular com o link entra direto. A autorização manual de cada aparelho pode ser ligada na aba **Configurações**; em qualquer caso o operador pode encerrar o acesso de alguém a qualquer momento.
+- Limite de aparelhos simultâneos e encerramento automático por tempo.
 - Restrição por área via GPS, somada à autorização.
 - Aparelhos específicos podem assistir de qualquer lugar: o celular mostra um código de 6 caracteres, e o operador clica em **Sem GPS** na lista (ou o código entra em `SEG.APARELHOS_LIVRES`, no `config.js`).
 - A transmissão é somente vídeo: o áudio do PC nunca é capturado.

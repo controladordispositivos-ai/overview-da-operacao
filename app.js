@@ -158,9 +158,114 @@ function linkDaSala(sala) {
     : baseUrl() + "?id=" + encodeURIComponent(sala);
 }
 
+let telaAtual = "rx";
+let telaAntesDaConfig = "rx";
+
 function mostrarTela(nome) {
+  if (nome !== "cfg") telaAtual = nome;
   $("#screen-rx").classList.toggle("hidden", nome !== "rx");
   $("#screen-tx").classList.toggle("hidden", nome !== "tx");
+  $("#screen-cfg").classList.toggle("hidden", nome !== "cfg");
+}
+
+/* ============================================================
+   CONFIGURAÇÕES — guardadas no navegador deste PC.
+   Os valores do config.js são o ponto de partida.
+   ============================================================ */
+
+const PADRAO = {
+  maxReceptores: SEG.MAX_RECEPTORES,
+  exigirAprovacao: SEG.EXIGIR_APROVACAO,
+  encerrarMin: SEG.ENCERRAR_APOS_MIN,
+  exigirArea: GPS.ATIVO,
+  precisaoMax: GPS.PRECISAO_MAX_M,
+  timeoutSeg: Math.round(GPS.TIMEOUT_MS / 1000),
+};
+
+function limitar(valor, min, max, padrao) {
+  const n = Number(valor);
+  if (!isFinite(n)) return padrao;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function lerConfigSalva() {
+  try {
+    const salvo = JSON.parse(localStorage.getItem("config-tx") || "{}");
+    return salvo && typeof salvo === "object" ? salvo : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function configAtual() {
+  const s = lerConfigSalva();
+  return {
+    maxReceptores: limitar(s.maxReceptores, 1, 50, PADRAO.maxReceptores),
+    exigirAprovacao: typeof s.exigirAprovacao === "boolean" ? s.exigirAprovacao : PADRAO.exigirAprovacao,
+    encerrarMin: limitar(s.encerrarMin, 0, 1440, PADRAO.encerrarMin),
+    exigirArea: typeof s.exigirArea === "boolean" ? s.exigirArea : PADRAO.exigirArea,
+    precisaoMax: limitar(s.precisaoMax, 10, 2000, PADRAO.precisaoMax),
+    timeoutSeg: limitar(s.timeoutSeg, 5, 600, PADRAO.timeoutSeg),
+  };
+}
+
+// joga os valores escolhidos dentro de SEG/GPS, que o resto do app lê
+function aplicarConfig(cfg) {
+  SEG.MAX_RECEPTORES = cfg.maxReceptores;
+  SEG.EXIGIR_APROVACAO = cfg.exigirAprovacao;
+  SEG.ENCERRAR_APOS_MIN = cfg.encerrarMin;
+  GPS.ATIVO = cfg.exigirArea;
+  GPS.PRECISAO_MAX_M = cfg.precisaoMax;
+  GPS.TIMEOUT_MS = cfg.timeoutSeg * 1000;
+}
+
+function salvarConfig(cfg) {
+  try { localStorage.setItem("config-tx", JSON.stringify(cfg)); } catch (e) {}
+  aplicarConfig(cfg);
+
+  // aplica nos aparelhos já conectados, sem derrubar ninguém
+  txViewers.forEach((entry) => {
+    if (!SEG.EXIGIR_APROVACAO) entry.aprovado = true;
+    entry.gpsPedido = false;
+    avaliarReceptor(entry);
+  });
+  mostrarInfoArea();
+  atualizarListaReceptores();
+}
+
+function preencherFormConfig() {
+  const cfg = configAtual();
+  $("#cfg-max").value = cfg.maxReceptores;
+  $("#cfg-aprovacao").checked = cfg.exigirAprovacao;
+  $("#cfg-encerrar").value = cfg.encerrarMin;
+  $("#cfg-area").checked = cfg.exigirArea;
+  $("#cfg-precisao").value = cfg.precisaoMax;
+  $("#cfg-timeout").value = cfg.timeoutSeg;
+  pintarLivres();
+}
+
+function lerFormConfig() {
+  return {
+    maxReceptores: limitar($("#cfg-max").value, 1, 50, PADRAO.maxReceptores),
+    exigirAprovacao: $("#cfg-aprovacao").checked,
+    encerrarMin: limitar($("#cfg-encerrar").value, 0, 1440, PADRAO.encerrarMin),
+    exigirArea: $("#cfg-area").checked,
+    precisaoMax: limitar($("#cfg-precisao").value, 10, 2000, PADRAO.precisaoMax),
+    timeoutSeg: limitar($("#cfg-timeout").value, 5, 600, PADRAO.timeoutSeg),
+  };
+}
+
+function avisoConfig(texto) {
+  const el = $("#cfg-aviso");
+  el.textContent = texto;
+  setTimeout(() => { if (el.textContent === texto) el.textContent = ""; }, 3000);
+}
+
+function abrirConfig() {
+  telaAntesDaConfig = telaAtual;
+  txLivres = carregarLivres();
+  preencherFormConfig();
+  mostrarTela("cfg");
 }
 
 /* ============================================================
@@ -716,26 +821,37 @@ function alternarLivre(entry) {
   avaliarReceptor(entry);
 }
 
+function removerLivre(codigo) {
+  txLivres.delete(codigo);
+  salvarLivres();
+  txViewers.forEach((e) => {
+    if (e.codigo === codigo) { e.gpsPedido = false; avaliarReceptor(e); }
+  });
+}
+
 function pintarLivres() {
-  const bloco = $("#tx-livres-bloco");
-  const ul = $("#tx-livres");
-  if (!bloco || !ul) return;
   const lista = [...txLivres].sort();
-  bloco.classList.toggle("hidden", !lista.length);
-  ul.textContent = "";
-  lista.forEach((codigo) => {
-    const li = document.createElement("li");
-    const span = document.createElement("span");
-    span.textContent = codigo;
-    li.appendChild(span);
-    li.appendChild(botaoLista("Remover", "btn-mini btn-mini-no", () => {
-      txLivres.delete(codigo);
-      salvarLivres();
-      txViewers.forEach((e) => {
-        if (e.codigo === codigo) { e.gpsPedido = false; avaliarReceptor(e); }
-      });
-    }));
-    ul.appendChild(li);
+  const bloco = $("#tx-livres-bloco");
+  if (bloco) bloco.classList.toggle("hidden", !lista.length);
+
+  [$("#tx-livres"), $("#cfg-livres")].forEach((ul) => {
+    if (!ul) return;
+    ul.textContent = "";
+    if (!lista.length && ul.id === "cfg-livres") {
+      const li = document.createElement("li");
+      li.className = "viewer-vazio";
+      li.textContent = "Nenhum celular liberado. Todos precisam estar na área.";
+      ul.appendChild(li);
+      return;
+    }
+    lista.forEach((codigo) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      span.textContent = codigo;
+      li.appendChild(span);
+      li.appendChild(botaoLista("Remover", "btn-mini btn-mini-no", () => removerLivre(codigo)));
+      ul.appendChild(li);
+    });
   });
 }
 
@@ -1341,6 +1457,45 @@ $("#btn-diag-copiar").addEventListener("click", () => {
   setTimeout(() => { $("#btn-diag-copiar").textContent = "Copiar diagnóstico"; }, 2000);
 });
 
+/* ---- configurações ---- */
+$("#btn-config").addEventListener("click", () => {
+  if (telaAtual === "cfg") mostrarTela(telaAntesDaConfig);
+  else abrirConfig();
+});
+
+document.querySelectorAll(".aba").forEach((aba) => {
+  aba.addEventListener("click", () => {
+    if (aba.dataset.aba === "cfg") abrirConfig();
+    else mostrarTela(txAtivo ? "tx" : telaAntesDaConfig);
+  });
+});
+
+$("#btn-cfg-salvar").addEventListener("click", () => {
+  salvarConfig(lerFormConfig());
+  preencherFormConfig();
+  avisoConfig("Configurações salvas.");
+});
+
+$("#btn-cfg-padrao").addEventListener("click", () => {
+  try { localStorage.removeItem("config-tx"); } catch (e) {}
+  salvarConfig(configAtual());
+  preencherFormConfig();
+  avisoConfig("Valores do config.js restaurados.");
+});
+
+$("#cfg-livre-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const codigo = $("#cfg-livre-input").value.toUpperCase().trim().replace(/[^A-Z0-9-]/g, "");
+  if (!codigo) return;
+  txLivres.add(codigo);
+  salvarLivres();
+  txViewers.forEach((e) => {
+    if (e.codigo === codigo) { e.gpsPedido = false; avaliarReceptor(e); }
+  });
+  $("#cfg-livre-input").value = "";
+  avisoConfig("Celular " + codigo + " liberado.");
+});
+
 $("#btn-tx-stop").addEventListener("click", () => pararTransmissor());
 $("#btn-copy-link").addEventListener("click", () => {
   const input = $("#tx-link-output");
@@ -1534,6 +1689,10 @@ document.addEventListener("fullscreenchange", () => resetZoom());
    ============================================================ */
 
 (function init() {
+  aplicarConfig(configAtual());
+  txLivres = carregarLivres();
+  if (PODE_TRANSMITIR) $("#btn-config").classList.remove("hidden");
+
   if (EH_APP_EMBUTIDO) {
     logRx("Esta página está aberta dentro de outro aplicativo. Para a localização e o vídeo funcionarem no iPhone, abra o link no Safari (menu ··· → Abrir no Safari).");
   }

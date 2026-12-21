@@ -6,18 +6,24 @@
 // sinalização é público e o nome da sala é o primeiro filtro de acesso.
 const SALA_PADRAO = "vale-overview-7k3q9m";
 
-/* ---------------- Controles de acesso ---------------- */
+/* ---------------- Controles de acesso ----------------
+   Estes são os valores iniciais. Na tela do transmissor, a aba
+   "Configurações" muda todos eles sem mexer no código, e guarda a
+   escolha no navegador daquele PC.
+   ------------------------------------------------------- */
 const SEG = {
-  // O operador do PC transmissor precisa autorizar cada aparelho novo,
-  // um por um, antes de a imagem ser enviada. Recomendado: true.
-  EXIGIR_APROVACAO: true,
+  // true = o operador autoriza cada aparelho novo, um por um.
+  // false = qualquer celular com o link entra direto.
+  EXIGIR_APROVACAO: false,
 
   // Depois de autorizado, o aparelho é lembrado enquanto a transmissão
   // estiver no ar (não pede autorização de novo se a conexão cair).
   LEMBRAR_APROVACAO: true,
 
   // Máximo de aparelhos recebendo ao mesmo tempo.
-  MAX_RECEPTORES: 12,
+  // O limite prático é a internet de subida e o processador do PC:
+  // cada celular recebe seu próprio fluxo de vídeo.
+  MAX_RECEPTORES: 25,
 
   // Aparelhos liberados para assistir de qualquer lugar, sem a
   // checagem de GPS. Use o código que aparece na tela do celular

@@ -24,7 +24,7 @@
 <title>Overview da Planta · Vale</title>
 <link rel="icon" href="logo-vale.png" type="image/png">
 <link rel="apple-touch-icon" href="logo-vale.png">
-<link rel="stylesheet" href="style.css?v=202612211947">
+<link rel="stylesheet" href="style.css?v=202612212028">
 </head>
 <body>
 
@@ -45,6 +45,8 @@
       <symbol id="i-parar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
       <symbol id="i-mapa" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4L3 6.5v13.5L9 17.5l6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/></symbol>
       <symbol id="i-editar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
+      <symbol id="i-engrenagem" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M4.5 4.5l1.7 1.7M17.8 17.8l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.5 19.5l1.7-1.7M17.8 6.2l1.7-1.7"/></symbol>
+      <symbol id="i-voltar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></symbol>
       <symbol id="i-gesto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/></symbol>
     </defs>
   </svg>
@@ -62,6 +64,9 @@
         </span>
       </a>
       <div class="topbar-fim">
+        <button id="btn-config" class="btn btn-topo hidden" title="Configurações">
+          <svg><use href="#i-engrenagem"/></svg><span class="so-largo">Configurações</span>
+        </button>
         <span id="status-badge" class="badge badge-off">desconectado</span>
       </div>
     </div>
@@ -146,6 +151,11 @@
         <span class="ao-vivo">AO VIVO</span>
       </div>
 
+      <div class="abas">
+        <button class="aba ativa" data-aba="tx">Transmissão</button>
+        <button class="aba" data-aba="cfg">Configurações</button>
+      </div>
+
       <div class="tx-grid">
         <div class="card">
           <h3 class="secao-titulo"><svg><use href="#i-monitor"/></svg> Prévia</h3>
@@ -198,18 +208,88 @@
         </div>
       </div>
     </section>
+    <!-- ===================== CONFIGURAÇÕES ===================== -->
+    <section id="screen-cfg" class="screen hidden">
+      <div class="abas">
+        <button class="aba" data-aba="tx">Transmissão</button>
+        <button class="aba ativa" data-aba="cfg">Configurações</button>
+      </div>
+
+      <div class="cfg-grid">
+        <div class="card">
+          <h3 class="secao-titulo"><svg><use href="#i-pessoas"/></svg> Acesso</h3>
+
+          <label class="campo">
+            <span>Máximo de celulares ao mesmo tempo</span>
+            <input id="cfg-max" type="number" min="1" max="50" step="1">
+          </label>
+          <p class="hint">Cada celular recebe seu próprio fluxo de vídeo. Na prática o limite é a internet de subida e o processador deste PC: acima de 10 a 15 aparelhos a imagem começa a travar. O máximo permitido aqui é 50.</p>
+
+          <label class="opcao">
+            <input id="cfg-aprovacao" type="checkbox">
+            <span>Pedir minha autorização para cada celular novo<small>Desligado: quem tem o link entra direto.</small></span>
+          </label>
+
+          <label class="campo">
+            <span>Encerrar a transmissão sozinha após (minutos)</span>
+            <input id="cfg-encerrar" type="number" min="0" max="1440" step="10">
+          </label>
+          <p class="hint">0 = sem limite.</p>
+        </div>
+
+        <div class="card">
+          <h3 class="secao-titulo"><svg><use href="#i-pin"/></svg> Área e GPS</h3>
+
+          <label class="opcao">
+            <input id="cfg-area" type="checkbox">
+            <span>Exigir que o celular esteja dentro da área<small>Vale para todos, menos os da lista de liberados.</small></span>
+          </label>
+
+          <label class="campo">
+            <span>Tempo sem sinal de GPS até cortar a imagem (segundos)</span>
+            <input id="cfg-timeout" type="number" min="5" max="600" step="5">
+          </label>
+
+          <label class="campo">
+            <span>Precisão mínima aceita do GPS (metros)</span>
+            <input id="cfg-precisao" type="number" min="10" max="2000" step="5">
+          </label>
+          <p class="hint">Leitura pior que isso é tratada como fora da área. Em área coberta o GPS costuma piorar; se houver bloqueio demais, aumente este número.</p>
+
+          <a class="btn btn-ghost btn-link-area" href="area.html" target="_blank" rel="noopener">
+            <svg><use href="#i-mapa"/></svg> Marcar / editar a área no mapa
+          </a>
+        </div>
+
+        <div class="card">
+          <h3 class="secao-titulo"><svg><use href="#i-celular"/></svg> Celulares liberados sem GPS</h3>
+          <p class="hint">Estes acessam de qualquer lugar, mesmo com a área ligada. O código de 6 caracteres aparece na tela do próprio celular, em "Diagnóstico da conexão".</p>
+          <form id="cfg-livre-form" class="id-row">
+            <input id="cfg-livre-input" type="text" placeholder="ex: X7K2M9" autocomplete="off" spellcheck="false" maxlength="12">
+            <button type="submit" class="btn btn-primary">Adicionar</button>
+          </form>
+          <ul id="cfg-livres" class="livres-lista"></ul>
+        </div>
+      </div>
+
+      <div class="cfg-acoes">
+        <button id="btn-cfg-salvar" class="btn btn-primary">Salvar configurações</button>
+        <button id="btn-cfg-padrao" class="btn btn-ghost">Restaurar padrão</button>
+        <span id="cfg-aviso" class="cfg-aviso"></span>
+      </div>
+    </section>
   </main>
 
   <footer class="rodape">
     <span><strong>Vale</strong> · Uso interno · Acesso restrito à área operacional</span>
-    <span class="versao">versão 202612211947</span>
+    <span class="versao">versão 202612212028</span>
   </footer>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"
           integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR"
           crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="qr.js?v=202612211947"></script>
-  <script src="config.js?v=202612211947"></script>
-  <script src="app.js?v=202612211947"></script>
+  <script src="qr.js?v=202612212028"></script>
+  <script src="config.js?v=202612212028"></script>
+  <script src="app.js?v=202612212028"></script>
 </body>
 </html>

@@ -786,3 +786,86 @@ canvas.qr-img { display: block; }
   font-size: 0.85rem;
 }
 .btn-mini-livre { background: var(--verde-claro); border-color: #a9d4d2; color: var(--verde-escuro); }
+
+/* ---------------------- abas e configurações ---------------------- */
+
+.abas {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.aba {
+  cursor: pointer;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  padding: 10px 14px;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+}
+.aba:hover { color: var(--verde-escuro); }
+.aba.ativa { color: var(--verde-escuro); border-bottom-color: var(--amarelo); }
+
+.cfg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.campo {
+  display: block;
+  margin: 14px 0 0;
+}
+.campo > span {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+.campo input[type="number"] {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 1rem;
+  font-family: inherit;
+}
+.campo input[type="number"]:focus {
+  outline: none;
+  border-color: var(--verde);
+  box-shadow: 0 0 0 3px rgba(0, 126, 122, 0.15);
+}
+
+.opcao {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 16px 0;
+  cursor: pointer;
+  font-size: 0.88rem;
+}
+.opcao input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--verde); flex-shrink: 0; }
+.opcao small { display: block; color: var(--text-dim); font-size: 0.8rem; margin-top: 2px; }
+
+.cfg-acoes {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.cfg-aviso { font-size: 0.85rem; color: var(--ok); font-weight: 600; }
+
+#cfg-livres { max-height: 220px; overflow-y: auto; margin-top: 10px; }
+
+@media (max-width: 600px) {
+  #screen-cfg { padding: 0 12px; }
+  .so-largo { display: none; }
+}
