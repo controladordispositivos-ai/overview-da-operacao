@@ -1244,39 +1244,24 @@ function criarTxPeer() {
       if (antigo) removerReceptor(antigo);
 
       if (txViewers.size >= SEG.MAX_RECEPTORES) {
-        try {
-          conn.send({ tipo: "bloqueado", motivo: "Limite de aparelhos conectados atingido." });
-          setTimeout(() => conn.close(), 1500);
-        } catch (e) {}
-        conn.recusado = true;
+        // lotado: espera o código, porque pode ser um celular que já
+        // ocupa uma vaga voltando (página recarregada)
+        conn.semVaga = true;
+        setTimeout(() => { if (conn.semVaga) recusarPorLimite(conn, ""); }, 3000);
         return;
       }
-
-      const entry = {
-        id: conn.peer,
-        conn,
-        call: null,
-        estado: "aguardando",
-        detalhe: "",
-        ultimaMsg: Date.now(),
-        janelaMsg: Date.now(),
-        contaMsg: 0,
-        codigo: "",
-        dentroArea: !gpsAtivoNoTx(),
-        aprovado: !SEG.EXIGIR_APROVACAO || (SEG.LEMBRAR_APROVACAO && txAprovados.has(conn.peer)),
-      };
-      txViewers.set(conn.peer, entry);
-      avaliarReceptor(entry);
+      admitirReceptor(conn);
     });
 
     conn.on("data", (msg) => {
-      if (conn.recusado) {
-        // só anota no histórico quem ficou de fora pelo limite
-        if (msg && msg.tipo === "ola" && !conn.anotado) {
-          conn.anotado = true;
-          anotarRecusado(limparCodigo(msg.codigo), "limite de celulares atingido");
-        }
-        return;
+      if (conn.semVaga) {
+        if (!msg || msg.tipo !== "ola") return;
+        const codigo = limparCodigo(msg.codigo);
+        const jaTemVaga = codigo && [...txViewers.values()].some((e) => e.codigo === codigo);
+        if (!jaTemVaga) { recusarPorLimite(conn, codigo); return; }
+        conn.semVaga = false;
+        substituirAntigos(codigo, null);
+        admitirReceptor(conn);
       }
       const entry = txViewers.get(conn.peer);
       if (!entry || entry.conn !== conn) return;
@@ -1334,6 +1319,50 @@ function criarTxPeer() {
   });
 }
 
+function admitirReceptor(conn) {
+  const entry = {
+    id: conn.peer,
+    conn,
+    call: null,
+    estado: "aguardando",
+    detalhe: "",
+    ultimaMsg: Date.now(),
+    janelaMsg: Date.now(),
+    contaMsg: 0,
+    codigo: "",
+    dentroArea: !gpsAtivoNoTx(),
+    aprovado: !SEG.EXIGIR_APROVACAO || (SEG.LEMBRAR_APROVACAO && txAprovados.has(conn.peer)),
+  };
+  txViewers.set(conn.peer, entry);
+  avaliarReceptor(entry);
+}
+
+function recusarPorLimite(conn, codigo) {
+  conn.semVaga = false;
+  anotarRecusado(codigo, "limite de celulares atingido");
+  try {
+    conn.send({ tipo: "bloqueado", motivo: "Limite de aparelhos conectados atingido." });
+    setTimeout(() => conn.close(), 500);
+  } catch (e) {}
+}
+
+// Um celular ocupa uma linha só: quando ele volta (página recarregada,
+// troca de rede), a conexão anterior sai na hora, sem esperar expirar.
+// Se for outra aba aberta no mesmo celular, a antiga recebe o aviso e
+// não fica disputando a vaga.
+function substituirAntigos(codigo, atual) {
+  [...txViewers.values()].forEach((e) => {
+    if (e === atual || e.codigo !== codigo) return;
+    anotarHistorico(e); // fecha a conta do tempo assistido até aqui
+    e.substituido = true;
+    e.encerrando = true;
+    if (e.call) { const c = e.call; e.call = null; c.close(); }
+    enviarAoReceptor(e, { tipo: "bloqueado", modo: "fim", motivo: "A transmissão foi aberta em outra aba deste celular." });
+    txViewers.delete(e.id);
+    setTimeout(() => { try { e.conn.close(); } catch (err) {} }, 600);
+  });
+}
+
 // limite de mensagens por minuto — protege contra inundação
 function dentroDoLimite(entry) {
   const agora = Date.now();
@@ -1371,6 +1400,7 @@ function tratarMensagemTx(entry, msg) {
     entry.ultimaMsg = Date.now();
     const codigo = limparCodigo(msg.codigo);
     if (codigo) {
+      substituirAntigos(codigo, entry);
       entry.codigo = codigo;
       avaliarReceptor(entry);
     }
@@ -1718,7 +1748,7 @@ function abrirVisita(codigo) {
 }
 
 function anotarHistorico(entry) {
-  if (!entry.codigo) return; // o código chega logo após a conexão
+  if (!entry.codigo || entry.substituido) return; // o código chega logo após a conexão
   const agora = Date.now();
   if (!entry.visita || !hist.aparelhos[entry.codigo]) {
     entry.visita = abrirVisita(entry.codigo);
@@ -1750,7 +1780,7 @@ function anotarHistorico(entry) {
 }
 
 function encerrarHistorico(entry) {
-  if (!entry.codigo) return;
+  if (!entry.codigo || entry.substituido) return;
   anotarHistorico(entry);
   if (entry.motivoFim) {
     entry.visita.m = entry.motivoFim;
