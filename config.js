@@ -31,9 +31,9 @@ const SEG = {
   // Também dá para liberar pelo botão "Sem GPS" na lista.
   APARELHOS_LIVRES: [],
 
-  // Encerra a transmissão sozinha depois deste tempo, em minutos.
-  // 0 = sem limite. Evita transmissão esquecida ligada à noite.
-  ENCERRAR_APOS_MIN: 240,
+  // Desconecta cada celular depois deste tempo assistindo, em minutos.
+  // 0 = sem limite. A transmissão do PC nunca se encerra sozinha.
+  TEMPO_CELULAR_MIN: 240,
 
   // Limite de mensagens por minuto que cada receptor pode enviar.
   // Acima disso o aparelho é desconectado (proteção contra inundação).

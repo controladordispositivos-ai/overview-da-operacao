@@ -34,7 +34,7 @@ Tudo abaixo muda pela aba **Configurações**, na tela do transmissor (ou no bot
 | Teto de consumo por celular | 0,2 a 20 Mbps (padrão 3). É um limite, não um gasto fixo. Vale na hora. |
 | Máximo de celulares ao mesmo tempo | 1 a 50. Cada celular recebe seu próprio fluxo, então o limite real é o upload e o processador do PC. |
 | Pedir autorização para cada celular novo | Desligado (padrão): quem tem o link entra direto. Ligado: cada aparelho espera o operador clicar em Autorizar. |
-| Encerrar a transmissão sozinha após | Em minutos; 0 desliga o limite. Conta do início da transmissão ou de quando o número for mudado. |
+| Desconectar cada celular após | Em minutos; 0 desliga o limite. Conta de quando o celular começou a assistir. Ele volta tocando em "Assistir de novo". O PC continua transmitindo. |
 | Exigir que o celular esteja dentro da área | Liga ou desliga a checagem por GPS para todos, menos os liberados. |
 | Tempo sem sinal de GPS até cortar a imagem | Em segundos. Só tem efeito com a área marcada. |
 | Precisão mínima aceita do GPS | Em metros. Leitura pior que isso conta como fora da área. |
@@ -85,7 +85,7 @@ Resumo dos controles. A nota técnica completa, para a área de TI, está no doc
 
 **Controle de acesso**
 - Por padrão, qualquer celular com o link entra direto. A autorização manual de cada aparelho pode ser ligada na aba **Configurações**; em qualquer caso o operador pode encerrar o acesso de alguém a qualquer momento.
-- Limite de aparelhos simultâneos e encerramento automático por tempo.
+- Limite de aparelhos simultâneos e tempo máximo de visualização por celular.
 - Restrição por área via GPS, somada à autorização.
 - Aparelhos específicos podem assistir de qualquer lugar: o celular mostra um código de 6 caracteres, e o operador clica em **Sem GPS** na lista (ou o código entra em `SEG.APARELHOS_LIVRES`, no `config.js`).
 - A transmissão é somente vídeo: o áudio do PC nunca é capturado.

@@ -24,7 +24,7 @@
 <title>Overview da Planta · Vale</title>
 <link rel="icon" href="logo-vale.png" type="image/png">
 <link rel="apple-touch-icon" href="logo-vale.png">
-<link rel="stylesheet" href="style.css?v=202612231130">
+<link rel="stylesheet" href="style.css?v=202612231140">
 </head>
 <body>
 
@@ -107,6 +107,7 @@
               <button id="btn-overlay-gps" class="btn btn-amarelo hidden">
                 <svg><use href="#i-pin"/></svg> Permitir localização
               </button>
+              <button id="btn-overlay-voltar" class="btn btn-amarelo hidden">Assistir de novo</button>
               <button id="btn-overlay-tx" class="btn btn-amarelo hidden">
                 <svg><use href="#i-monitor"/></svg> Transmitir a tela deste PC
               </button>
@@ -184,7 +185,6 @@
               <svg><use href="#i-parar"/></svg> Parar transmissão
             </button>
           </div>
-          <p id="tx-fim" class="hint tx-fim"></p>
           <p id="tx-log" class="log"></p>
         </div>
 
@@ -284,10 +284,10 @@
           </label>
 
           <label class="campo">
-            <span>Encerrar a transmissão sozinha após (minutos)</span>
-            <input id="cfg-encerrar" type="number" min="0" max="1440" step="10">
+            <span>Desconectar cada celular após (minutos)</span>
+            <input id="cfg-encerrar" type="number" min="0" max="1440" step="1">
           </label>
-          <p class="hint">Conta a partir do início da transmissão, ou de quando você mudar este número. 0 = sem limite.</p>
+          <p class="hint">Conta de quando cada celular começou a assistir. Para voltar, a pessoa toca em "Assistir de novo". A transmissão deste PC não para. 0 = sem limite.</p>
         </div>
 
         <div class="card">
@@ -378,14 +378,14 @@
 
   <footer class="rodape">
     <span><strong>Vale</strong> · Uso interno · Acesso restrito à área operacional</span>
-    <span class="versao">versão 202612231130</span>
+    <span class="versao">versão 202612231140</span>
   </footer>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"
           integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR"
           crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="qr.js?v=202612231130"></script>
-  <script src="config.js?v=202612231130"></script>
-  <script src="app.js?v=202612231130"></script>
+  <script src="qr.js?v=202612231140"></script>
+  <script src="config.js?v=202612231140"></script>
+  <script src="app.js?v=202612231140"></script>
 </body>
 </html>

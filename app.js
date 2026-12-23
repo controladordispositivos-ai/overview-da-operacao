@@ -177,7 +177,7 @@ function mostrarTela(nome) {
 const PADRAO = {
   maxReceptores: SEG.MAX_RECEPTORES,
   exigirAprovacao: SEG.EXIGIR_APROVACAO,
-  encerrarMin: SEG.ENCERRAR_APOS_MIN,
+  encerrarMin: SEG.TEMPO_CELULAR_MIN,
   exigirArea: GPS.ATIVO,
   precisaoMax: GPS.PRECISAO_MAX_M,
   timeoutSeg: Math.round(GPS.TIMEOUT_MS / 1000),
@@ -227,7 +227,7 @@ function configAtual() {
 function aplicarConfig(cfg) {
   SEG.MAX_RECEPTORES = cfg.maxReceptores;
   SEG.EXIGIR_APROVACAO = cfg.exigirAprovacao;
-  SEG.ENCERRAR_APOS_MIN = cfg.encerrarMin;
+  SEG.TEMPO_CELULAR_MIN = cfg.encerrarMin;
   GPS.ATIVO = cfg.exigirArea;
   GPS.PRECISAO_MAX_M = cfg.precisaoMax;
   GPS.TIMEOUT_MS = cfg.timeoutSeg * 1000;
@@ -239,12 +239,10 @@ function aplicarConfig(cfg) {
 function salvarConfig(cfg) {
   const mudouAcesso = SEG.EXIGIR_APROVACAO !== cfg.exigirAprovacao ||
     GPS.ATIVO !== cfg.exigirArea || GPS.PRECISAO_MAX_M !== cfg.precisaoMax;
-  const mudouFim = SEG.ENCERRAR_APOS_MIN !== cfg.encerrarMin;
 
   try { localStorage.setItem("config-tx", JSON.stringify(cfg)); } catch (e) {}
   aplicarConfig(cfg);
 
-  if (mudouFim) programarFim(); // conta a partir de agora
   if (mudouAcesso) reavaliarTodos();
   mostrarInfoArea();
   avisarAreaNaConfig();
@@ -416,6 +414,7 @@ const PODE_TRANSMITIR =
 
 // tipo: "load" (carregando) | "wait" (aguardando) | "gps" | "block" (bloqueado)
 function setRxOverlay(text, mostrarBotaoTx, tipo) {
+  $("#btn-overlay-voltar").classList.add("hidden");
   const overlay = $("#rx-overlay");
   if (!text) {
     overlay.classList.add("hidden");
@@ -655,6 +654,7 @@ function tratarMensagemRx(conn, msg) {
     case "bloqueado": {
       clearTimeout(rxVideoTimer);
       clearTimeout(rxRetryTimer); // segue conectado, só sem imagem
+      if (msg.modo === "fim") { acessoEncerrado(motivo); break; }
       const espera = msg.modo === "espera";
       rxBloqueado = true;
       rxAoVivo = false;
@@ -682,6 +682,18 @@ function tratarMensagemRx(conn, msg) {
       }
       break;
   }
+}
+
+// O transmissor desconectou este celular: para tudo (vídeo, GPS e novas
+// tentativas) até a pessoa tocar no botão.
+function acessoEncerrado(motivo) {
+  pararReceptor();
+  resetZoom();
+  diag("etapa", "desconectado pelo transmissor");
+  diag("video", "—");
+  setStatus("desconectado", "warn");
+  setRxOverlay("Você foi desconectado\n" + motivo, false, "wait");
+  $("#btn-overlay-voltar").classList.remove("hidden");
 }
 
 function iniciarGpsRx(conn, cfg) {
@@ -867,7 +879,7 @@ let txAbriuSala = false;
 let txArea = { pontos: [], origem: "" };
 let txAprovados = new Set();   // aparelhos já autorizados nesta sessão
 let txLivres = new Set();      // códigos liberados do GPS
-let txFimEm = 0; // hora (ms) em que a transmissão se encerra; 0 = nunca
+let txTempo = new Map(); // código → { desde, visto }: tempo já usado por celular
 let wakeLock = null;
 
 function logTx(msg) {
@@ -1030,8 +1042,6 @@ async function virarTransmissor() {
   txAprovados = new Set();
   txLivres = carregarLivres();
   pintarLivres();
-  programarFim();
-
   pedirWakeLock();
   clearInterval(txWatchdog);
   txWatchdog = setInterval(vigiar, 1000);
@@ -1140,24 +1150,46 @@ function pintarMedicao(medidas) {
       : "Sem limitação de processador ou de internet.");
 }
 
-// Encerramento automático. Guarda a hora final em vez de um timer longo:
-// assim vale mudar o tempo no ar e o PC dormir não atrasa a conta.
-function programarFim() {
-  txFimEm = txAtivo && SEG.ENCERRAR_APOS_MIN > 0 ? Date.now() + SEG.ENCERRAR_APOS_MIN * 60000 : 0;
-  pintarFim();
+// Tempo máximo de cada celular. O transmissor nunca se encerra sozinho:
+// só o celular que passou do tempo é desconectado.
+function verificarTempoDosCelulares() {
+  const agora = Date.now();
+  const limiteMs = SEG.TEMPO_CELULAR_MIN * 60000;
+  let mudou = false;
+  txViewers.forEach((entry) => {
+    if (entry.encerrando) return;
+    if (!entry.desde) {
+      if (entry.estado !== "assistindo") return;
+      // queda de sinal ou página recarregada não zera o tempo
+      const t = txTempo.get(entry.codigo);
+      entry.desde = t && agora - t.visto < 60000 ? t.desde : agora;
+      mudou = true;
+    }
+    if (entry.codigo) txTempo.set(entry.codigo, { desde: entry.desde, visto: agora });
+    if (limiteMs > 0 && agora - entry.desde >= limiteMs) {
+      txTempo.delete(entry.codigo);
+      encerrarAcesso(entry, "Seu tempo de visualização terminou.", "tempo encerrado");
+    }
+  });
+  txTempo.forEach((t, codigo) => { if (agora - t.visto > 60000) txTempo.delete(codigo); });
+  if (mudou) atualizarListaReceptores();
 }
 
-function pintarFim() {
-  $("#tx-fim").textContent = txFimEm
-    ? "Encerra sozinha às " + new Date(txFimEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + "."
-    : "Sem hora para encerrar.";
+// Desconecta um celular. Ele fica fora até a pessoa tocar em
+// "Assistir de novo" (não reconecta sozinho).
+function encerrarAcesso(entry, aviso, motivoHistorico) {
+  if (entry.encerrando) return;
+  entry.encerrando = true;
+  entry.motivoFim = motivoHistorico;
+  entry.estado = "desconectando";
+  if (entry.call) { const c = entry.call; entry.call = null; c.close(); }
+  enviarAoReceptor(entry, { tipo: "bloqueado", modo: "fim", motivo: aviso });
+  atualizarListaReceptores();
+  setTimeout(() => removerReceptor(entry), 600);
 }
 
 function vigiar() {
-  if (txFimEm && Date.now() >= txFimEm) {
-    pararTransmissor("Transmissão encerrada automaticamente após " + SEG.ENCERRAR_APOS_MIN + " min.");
-    return;
-  }
+  verificarTempoDosCelulares();
   verificarReceptoresParados();
   txViewers.forEach(anotarHistorico);
   gravarHistorico(false);
@@ -1412,7 +1444,7 @@ function avaliarPosicao(entry, msg) {
    independentes: autorização do operador e posição dentro da área.
    A imagem só é enviada quando as duas valem. */
 function avaliarReceptor(entry, motivoArea) {
-  if (!txAtivo || !txPeer || !txStream) return;
+  if (!txAtivo || !txPeer || !txStream || entry.encerrando) return;
 
   if (!entry.aprovado) {
     entry.estado = "aguardando autorização";
@@ -1468,6 +1500,7 @@ function enviarAoReceptor(entry, msg) {
 }
 
 function liberarReceptor(entry) {
+  if (entry.encerrando) return;
   if (!txAtivo || !txPeer || !txStream) return;
   const estavaLiberado = entry.estado === "assistindo";
   entry.estado = "assistindo";
@@ -1499,10 +1532,9 @@ function autorizarReceptor(entry) {
 }
 
 function recusarReceptor(entry) {
-  entry.motivoFim = "encerrado pelo operador";
   txAprovados.delete(entry.id);
-  enviarAoReceptor(entry, { tipo: "bloqueado", motivo: "Acesso não autorizado pelo operador." });
-  setTimeout(() => removerReceptor(entry), 400);
+  txTempo.delete(entry.codigo);
+  encerrarAcesso(entry, "O operador encerrou o seu acesso.", "encerrado pelo operador");
 }
 
 function removerReceptor(entry) {
@@ -1568,10 +1600,15 @@ function atualizarListaReceptores() {
     const nome = document.createElement("div");
     // texto puro: nada vindo da rede é interpretado como HTML
     nome.textContent = "Aparelho " + (e.codigo || e.id.slice(0, 6).toUpperCase());
-    if (e.detalhe) {
+    const saida = e.desde && SEG.TEMPO_CELULAR_MIN > 0 && !e.encerrando
+      ? "sai às " + new Date(e.desde + SEG.TEMPO_CELULAR_MIN * 60000)
+          .toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+      : "";
+    const detalhe = [e.detalhe, saida].filter(Boolean).join(" · ");
+    if (detalhe) {
       const d = document.createElement("span");
       d.className = "viewer-detalhe";
-      d.textContent = e.detalhe;
+      d.textContent = detalhe;
       nome.appendChild(d);
     }
     info.appendChild(nome);
@@ -1655,13 +1692,13 @@ function gravarHistorico(agora) {
 }
 
 // registro: c = código, i = início, f = fim, s = ms assistidos,
-//           a = conseguiu acessar, m = motivo
+//           a = conseguiu acessar, m = motivo, x = visita encerrada
 function abrirVisita(codigo) {
   const agora = Date.now();
   let ap = Object.prototype.hasOwnProperty.call(hist.aparelhos, codigo) ? hist.aparelhos[codigo] : null;
 
   const ultima = ap && hist.registros.filter((r) => r.c === codigo).pop();
-  if (ultima && agora - ultima.f < HIST_MESMA_VISITA_MS) return ultima;
+  if (ultima && !ultima.x && agora - ultima.f < HIST_MESMA_VISITA_MS) return ultima;
 
   if (!ap) {
     const todos = Object.keys(hist.aparelhos);
@@ -1715,7 +1752,10 @@ function anotarHistorico(entry) {
 function encerrarHistorico(entry) {
   if (!entry.codigo) return;
   anotarHistorico(entry);
-  if (entry.motivoFim) entry.visita.m = entry.motivoFim;
+  if (entry.motivoFim) {
+    entry.visita.m = entry.motivoFim;
+    entry.visita.x = true; // desconectado de propósito: a volta conta como novo acesso
+  }
   gravarHistorico(true);
 }
 
@@ -1830,7 +1870,6 @@ function pararTransmissor(mensagem) {
   if (!txAtivo) return;
   txAtivo = false;
   clearTimeout(txRetryTimer);
-  txFimEm = 0;
   clearInterval(txWatchdog);
   clearInterval(txMedidor);
   pintarMedicao(null);
@@ -1881,6 +1920,11 @@ $("#btn-sala-chip").addEventListener("click", () => {
 if (!PODE_TRANSMITIR) $("#btn-rx-tx").classList.add("hidden");
 $("#btn-rx-tx").addEventListener("click", virarTransmissor);
 $("#btn-overlay-tx").addEventListener("click", virarTransmissor);
+$("#btn-overlay-voltar").addEventListener("click", () => {
+  setStatus("conectando...", "warn");
+  setRxOverlay("Conectando\nProcurando a transmissão...", false, "load");
+  iniciarReceptor();
+});
 
 $("#btn-rx-fullscreen").addEventListener("click", () => {
   const wrap = $("#rx-video-wrap");

@@ -875,7 +875,6 @@ canvas.qr-img { display: block; }
 }
 .cfg-aviso { font-size: 0.85rem; color: var(--ok); font-weight: 600; }
 
-.tx-fim { text-align: center; margin: 10px 0 0; }
 .hist-sub { margin-top: 24px; }
 .tabela-rolagem { overflow-x: auto; margin-top: 12px; }
 .tabela-alta { max-height: 420px; overflow-y: auto; }
