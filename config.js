@@ -40,6 +40,21 @@ const SEG = {
   MSG_MAX_POR_MIN: 120,
 };
 
+/* ---------------- Imagem enviada ---------------- */
+// Também muda pela aba "Configurações", na hora, sem derrubar ninguém.
+const VIDEO = {
+  // Quadros por segundo enviados (1 a 30)
+  FPS: 10,
+
+  // Altura máxima da imagem em pixels: 1080, 900, 720, 540...
+  // 0 = tamanho original da tela. Reduzir borra as letras pequenas.
+  ALTURA: 0,
+
+  // Teto de consumo por celular, em Mbps (0.2 a 20).
+  // É um limite: tela parada gasta bem menos do que isso.
+  MBPS: 3,
+};
+
 /* ---------------- Restrição por área (GPS) ---------------- */
 // O vídeo só é enviado a receptores DENTRO da área.
 // Atenção: é controle de uso, não barreira de segurança — ver a nota

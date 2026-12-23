@@ -29,13 +29,18 @@ Tudo abaixo muda pela aba **Configurações**, na tela do transmissor (ou no bot
 
 | Ajuste | O que faz |
 | --- | --- |
-| Máximo de celulares ao mesmo tempo | 1 a 50. Cada celular recebe seu próprio fluxo, então o limite real é a internet de subida e o processador do PC: acima de 10 a 15 a imagem começa a travar. |
+| Quadros por segundo (FPS) | 1 a 30 (padrão 10). Vale na hora. |
+| Resolução | Original da tela (padrão) até 360p. Reduzir borra as letras pequenas. Vale na hora. |
+| Teto de consumo por celular | 0,2 a 20 Mbps (padrão 3). É um limite, não um gasto fixo. Vale na hora. |
+| Máximo de celulares ao mesmo tempo | 1 a 50. Cada celular recebe seu próprio fluxo, então o limite real é o upload e o processador do PC. |
 | Pedir autorização para cada celular novo | Desligado (padrão): quem tem o link entra direto. Ligado: cada aparelho espera o operador clicar em Autorizar. |
 | Encerrar a transmissão sozinha após | Em minutos; 0 desliga o limite. |
 | Exigir que o celular esteja dentro da área | Liga ou desliga a checagem por GPS para todos, menos os liberados. |
 | Tempo sem sinal de GPS até cortar a imagem | Em segundos. |
 | Precisão mínima aceita do GPS | Em metros. Leitura pior que isso conta como fora da área. |
 | Celulares liberados sem GPS | Lista de códigos que acessam de qualquer lugar. |
+
+**Medição ao vivo:** as duas abas do transmissor mostram o upload total, o consumo por celular, o FPS e a resolução que estão saindo de verdade, e avisam se o processador ou a internet está limitando.
 
 **Celulares com acesso livre:** cada celular mostra um código fixo de 6 caracteres (em "Diagnóstico da conexão", e na tela de espera). Para liberar, digite o código na aba Configurações, ou clique em **Sem GPS** ao lado do aparelho na lista de receptores. Para valer em qualquer PC que transmita, coloque os códigos em `SEG.APARELHOS_LIVRES` no `config.js`.
 

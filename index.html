@@ -24,7 +24,7 @@
 <title>Overview da Planta · Vale</title>
 <link rel="icon" href="logo-vale.png" type="image/png">
 <link rel="apple-touch-icon" href="logo-vale.png">
-<link rel="stylesheet" href="style.css?v=202612212028">
+<link rel="stylesheet" href="style.css?v=202612231045">
 </head>
 <body>
 
@@ -167,6 +167,17 @@
             <div class="metrica"><span>Conectados</span><strong id="m-conectados">0</strong></div>
           </div>
 
+          <div class="medicao">
+            <p class="medicao-titulo">Medição ao vivo</p>
+            <dl>
+              <div><dt>Upload total</dt><dd data-med="total">—</dd></div>
+              <div><dt>Por celular</dt><dd data-med="cada">—</dd></div>
+              <div><dt>FPS enviado</dt><dd data-med="fps">—</dd></div>
+              <div><dt>Resolução</dt><dd data-med="res">—</dd></div>
+            </dl>
+            <p class="hint" data-med="aviso"></p>
+          </div>
+
           <div class="bloco-parar">
             <button id="btn-tx-stop" class="btn btn-danger btn-lg">
               <svg><use href="#i-parar"/></svg> Parar transmissão
@@ -217,13 +228,52 @@
 
       <div class="cfg-grid">
         <div class="card">
+          <h3 class="secao-titulo"><svg><use href="#i-monitor"/></svg> Imagem enviada</h3>
+          <p class="hint">Estes três valem na hora, sem precisar salvar.</p>
+
+          <label class="campo">
+            <span>Quadros por segundo (FPS)</span>
+            <input id="cfg-fps" type="number" min="1" max="30" step="1">
+          </label>
+
+          <label class="campo">
+            <span>Resolução</span>
+            <select id="cfg-altura">
+              <option value="0">Original da tela (letras mais nítidas)</option>
+              <option value="1080">1080p</option>
+              <option value="900">900p</option>
+              <option value="720">720p</option>
+              <option value="540">540p</option>
+              <option value="360">360p</option>
+            </select>
+          </label>
+
+          <label class="campo">
+            <span>Teto de consumo por celular (Mbps)</span>
+            <input id="cfg-mbps" type="number" min="0.2" max="20" step="0.1">
+          </label>
+          <p id="cfg-previsao" class="hint"></p>
+
+          <div class="medicao">
+            <p class="medicao-titulo">Medição ao vivo</p>
+            <dl>
+              <div><dt>Upload total</dt><dd data-med="total">—</dd></div>
+              <div><dt>Por celular</dt><dd data-med="cada">—</dd></div>
+              <div><dt>FPS enviado</dt><dd data-med="fps">—</dd></div>
+              <div><dt>Resolução</dt><dd data-med="res">—</dd></div>
+            </dl>
+            <p class="hint" data-med="aviso"></p>
+          </div>
+        </div>
+
+        <div class="card">
           <h3 class="secao-titulo"><svg><use href="#i-pessoas"/></svg> Acesso</h3>
 
           <label class="campo">
             <span>Máximo de celulares ao mesmo tempo</span>
             <input id="cfg-max" type="number" min="1" max="50" step="1">
           </label>
-          <p class="hint">Cada celular recebe seu próprio fluxo de vídeo. Na prática o limite é a internet de subida e o processador deste PC: acima de 10 a 15 aparelhos a imagem começa a travar. O máximo permitido aqui é 50.</p>
+          <p class="hint">Cada celular recebe seu próprio fluxo de vídeo. O limite real é o upload e o processador deste PC; acompanhe pela medição ao vivo. O máximo permitido aqui é 50.</p>
 
           <label class="opcao">
             <input id="cfg-aprovacao" type="checkbox">
@@ -282,14 +332,14 @@
 
   <footer class="rodape">
     <span><strong>Vale</strong> · Uso interno · Acesso restrito à área operacional</span>
-    <span class="versao">versão 202612212028</span>
+    <span class="versao">versão 202612231045</span>
   </footer>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"
           integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR"
           crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="qr.js?v=202612212028"></script>
-  <script src="config.js?v=202612212028"></script>
-  <script src="app.js?v=202612212028"></script>
+  <script src="qr.js?v=202612231045"></script>
+  <script src="config.js?v=202612231045"></script>
+  <script src="app.js?v=202612231045"></script>
 </body>
 </html>

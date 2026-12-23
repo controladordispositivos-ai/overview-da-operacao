@@ -180,12 +180,22 @@ const PADRAO = {
   exigirArea: GPS.ATIVO,
   precisaoMax: GPS.PRECISAO_MAX_M,
   timeoutSeg: Math.round(GPS.TIMEOUT_MS / 1000),
+  fps: VIDEO.FPS,
+  altura: VIDEO.ALTURA,
+  mbps: VIDEO.MBPS,
 };
 
 function limitar(valor, min, max, padrao) {
   const n = Number(valor);
   if (!isFinite(n)) return padrao;
   return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+// igual ao limitar(), mas aceita uma casa decimal (ex: 1.5 Mbps)
+function limitarDecimal(valor, min, max, padrao) {
+  const n = Number(valor);
+  if (valor === "" || valor == null || !isFinite(n)) return padrao;
+  return Math.min(max, Math.max(min, Math.round(n * 10) / 10));
 }
 
 function lerConfigSalva() {
@@ -206,6 +216,9 @@ function configAtual() {
     exigirArea: typeof s.exigirArea === "boolean" ? s.exigirArea : PADRAO.exigirArea,
     precisaoMax: limitar(s.precisaoMax, 10, 2000, PADRAO.precisaoMax),
     timeoutSeg: limitar(s.timeoutSeg, 5, 600, PADRAO.timeoutSeg),
+    fps: limitar(s.fps, 1, 30, PADRAO.fps),
+    altura: limitar(s.altura, 0, 4320, PADRAO.altura),
+    mbps: limitarDecimal(s.mbps, 0.2, 20, PADRAO.mbps),
   };
 }
 
@@ -217,6 +230,9 @@ function aplicarConfig(cfg) {
   GPS.ATIVO = cfg.exigirArea;
   GPS.PRECISAO_MAX_M = cfg.precisaoMax;
   GPS.TIMEOUT_MS = cfg.timeoutSeg * 1000;
+  VIDEO.FPS = cfg.fps;
+  VIDEO.ALTURA = cfg.altura;
+  VIDEO.MBPS = cfg.mbps;
 }
 
 function salvarConfig(cfg) {
@@ -231,6 +247,50 @@ function salvarConfig(cfg) {
   });
   mostrarInfoArea();
   atualizarListaReceptores();
+  aplicarVideo();
+}
+
+// FPS e qualidade valem assim que o campo muda, sem precisar salvar.
+// Os outros campos do formulário continuam esperando o botão Salvar.
+function salvarSoVideo() {
+  const cfg = Object.assign(configAtual(), lerFormVideo());
+  try { localStorage.setItem("config-tx", JSON.stringify(cfg)); } catch (e) {}
+  aplicarConfig(cfg);
+  preencherFormVideo(cfg);
+  aplicarVideo();
+  avisoConfig("Imagem ajustada.");
+}
+
+function lerFormVideo() {
+  return {
+    fps: $("#cfg-fps").value === "" ? PADRAO.fps : limitar($("#cfg-fps").value, 1, 30, PADRAO.fps),
+    altura: limitar($("#cfg-altura").value, 0, 4320, PADRAO.altura),
+    mbps: limitarDecimal($("#cfg-mbps").value, 0.2, 20, PADRAO.mbps),
+  };
+}
+
+function preencherFormVideo(cfg) {
+  const sel = $("#cfg-altura");
+  // altura fora da lista (escrita à mão no config.js) vira uma opção
+  if (![...sel.options].some((o) => Number(o.value) === cfg.altura)) {
+    sel.add(new Option(cfg.altura + "p", String(cfg.altura)));
+  }
+  sel.value = String(cfg.altura);
+  $("#cfg-fps").value = cfg.fps;
+  $("#cfg-mbps").value = cfg.mbps;
+  pintarPrevisao();
+}
+
+function pintarPrevisao() {
+  const v = lerFormVideo();
+  const n = limitar($("#cfg-max").value, 1, 50, PADRAO.maxReceptores);
+  $("#cfg-previsao").textContent =
+    "No pior caso, " + n + (n === 1 ? " celular usa" : " celulares usam") + " até " +
+    fmtNumero(n * v.mbps) + " Mbps de upload deste PC.";
+}
+
+function fmtNumero(n) {
+  return n.toLocaleString("pt-BR", { maximumFractionDigits: n < 10 ? 1 : 0 });
 }
 
 function preencherFormConfig() {
@@ -241,18 +301,19 @@ function preencherFormConfig() {
   $("#cfg-area").checked = cfg.exigirArea;
   $("#cfg-precisao").value = cfg.precisaoMax;
   $("#cfg-timeout").value = cfg.timeoutSeg;
+  preencherFormVideo(cfg);
   pintarLivres();
 }
 
 function lerFormConfig() {
-  return {
+  return Object.assign(lerFormVideo(), {
     maxReceptores: limitar($("#cfg-max").value, 1, 50, PADRAO.maxReceptores),
     exigirAprovacao: $("#cfg-aprovacao").checked,
     encerrarMin: limitar($("#cfg-encerrar").value, 0, 1440, PADRAO.encerrarMin),
     exigirArea: $("#cfg-area").checked,
     precisaoMax: limitar($("#cfg-precisao").value, 10, 2000, PADRAO.precisaoMax),
     timeoutSeg: limitar($("#cfg-timeout").value, 5, 600, PADRAO.timeoutSeg),
-  };
+  });
 }
 
 function avisoConfig(texto) {
@@ -768,6 +829,7 @@ let txStream = null;
 let txViewers = new Map(); // peerId -> entry
 let txRetryTimer = null;
 let txWatchdog = null;
+let txMedidor = null;
 let txTentativasId = 0;
 let txAbriuSala = false;
 let txArea = { pontos: [], origem: "" };
@@ -880,7 +942,7 @@ async function virarTransmissor() {
   let stream;
   try {
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: { ideal: 30 } },
+      video: { frameRate: { ideal: VIDEO.FPS, max: VIDEO.FPS } },
       audio: false, // somente vídeo
     });
   } catch (err) {
@@ -907,8 +969,12 @@ async function virarTransmissor() {
   // segurança: descarta qualquer faixa de áudio que o sistema entregue
   stream.getAudioTracks().forEach((t) => { t.stop(); stream.removeTrack(t); });
 
+  // avisa o codificador que é texto/tela: prioriza nitidez, não fluidez
+  try { stream.getVideoTracks()[0].contentHint = "text"; } catch (e) {}
+
   txStream = stream;
   txAtivo = true;
+  aplicarVideo();
   txTentativasId = 0;
   txAbriuSala = false;
   txArea = areaDoTransmissor();
@@ -943,7 +1009,109 @@ async function virarTransmissor() {
   pedirWakeLock();
   clearInterval(txWatchdog);
   txWatchdog = setInterval(verificarReceptoresParados, 2000);
+  clearInterval(txMedidor);
+  txMedidor = setInterval(medirEnvio, 2000);
+  pintarMedicao(null);
   criarTxPeer();
+}
+
+/* ============================================================
+   IMAGEM ENVIADA — FPS, resolução e teto de consumo
+   ============================================================ */
+
+function aplicarVideo() {
+  if (!txAtivo || !txStream) return;
+  const faixa = txStream.getVideoTracks()[0];
+  // limitar já na captura alivia o processador do PC
+  if (faixa) {
+    faixa.applyConstraints({ frameRate: { ideal: VIDEO.FPS, max: VIDEO.FPS } }).catch(() => {});
+  }
+  txViewers.forEach(ajustarEnvio);
+}
+
+function remetenteDeVideo(entry) {
+  const pc = entry.call && entry.call.peerConnection;
+  if (!pc || pc.connectionState === "closed") return null;
+  return pc.getSenders().find((s) => s.track && s.track.kind === "video") || null;
+}
+
+// Aplica os limites no envio de um celular. É repetido a cada medição:
+// se a janela capturada mudar de tamanho, a redução é recalculada.
+function ajustarEnvio(entry) {
+  const envio = remetenteDeVideo(entry);
+  if (!envio) return;
+  const alturaTela = envio.track.getSettings().height || 0;
+  const escala = VIDEO.ALTURA && alturaTela > VIDEO.ALTURA ? alturaTela / VIDEO.ALTURA : 1;
+  const teto = Math.round(VIDEO.MBPS * 1e6);
+
+  const p = envio.getParameters();
+  if (!p.encodings || !p.encodings.length) return; // ainda negociando
+  const e = p.encodings[0];
+  if (e.maxBitrate === teto && e.maxFramerate === VIDEO.FPS &&
+      Math.abs((e.scaleResolutionDownBy || 1) - escala) < 0.001) return;
+
+  e.maxBitrate = teto;
+  e.maxFramerate = VIDEO.FPS;
+  e.scaleResolutionDownBy = escala;
+  p.degradationPreference = "maintain-resolution"; // faltou banda: perde FPS, não nitidez
+  envio.setParameters(p).catch(() => {}); // a próxima medição tenta de novo
+}
+
+async function medirEnvio() {
+  if (!txAtivo) return;
+  const medidas = [];
+  await Promise.all([...txViewers.values()].map(async (entry) => {
+    ajustarEnvio(entry);
+    const envio = remetenteDeVideo(entry);
+    if (!envio) { entry.medida = null; return; }
+    let dados = null;
+    try {
+      (await envio.getStats()).forEach((r) => {
+        if (r.type === "outbound-rtp" && r.kind === "video") dados = r;
+      });
+    } catch (e) {}
+    if (!dados) return;
+    const bytes = (dados.bytesSent || 0) + (dados.headerBytesSent || 0);
+    const antes = entry.medida;
+    entry.medida = { ssrc: dados.ssrc, bytes, t: dados.timestamp };
+    if (!antes || antes.ssrc !== dados.ssrc || dados.timestamp <= antes.t) return;
+    medidas.push({
+      mbps: Math.max(0, (bytes - antes.bytes) * 8 / (dados.timestamp - antes.t) / 1000),
+      fps: dados.framesPerSecond || 0,
+      largura: dados.frameWidth || 0,
+      altura: dados.frameHeight || 0,
+      limite: dados.qualityLimitationReason || "none",
+    });
+  }));
+  if (txAtivo) pintarMedicao(medidas);
+}
+
+function pintarMedicao(medidas) {
+  const vazio = !medidas || !medidas.length;
+  const por = (nome, texto) => document.querySelectorAll('[data-med="' + nome + '"]')
+    .forEach((el) => { el.textContent = texto; });
+
+  if (vazio) {
+    ["total", "cada", "fps", "res"].forEach((n) => por(n, "—"));
+    por("aviso", txAtivo
+      ? "Conecte um celular para medir."
+      : "Aparece quando houver transmissão com celular conectado.");
+    return;
+  }
+  const total = medidas.reduce((s, m) => s + m.mbps, 0);
+  const pior = medidas.reduce((a, b) => (b.fps < a.fps ? b : a));
+  const cpu = medidas.filter((m) => m.limite === "cpu").length;
+  const rede = medidas.filter((m) => m.limite === "bandwidth").length;
+  por("total", fmtNumero(total) + " Mbps");
+  por("cada", fmtNumero(total / medidas.length) + " Mbps");
+  por("fps", String(Math.round(pior.fps)));
+  por("res", pior.largura + "×" + pior.altura);
+  por("aviso",
+    cpu ? "O processador deste PC está limitando a imagem. Reduza o FPS ou a resolução."
+    : rede ? "O envio bateu no limite: ou o teto de Mbps escolhido, ou a internet."
+    : pior.fps < VIDEO.FPS * 0.8
+      ? "Sem limitação. O FPS fica abaixo do escolhido quando a tela muda pouco: só vai quadro novo quando algo muda."
+      : "Sem limitação de processador ou de internet.");
 }
 
 function mostrarInfoArea() {
@@ -1235,6 +1403,7 @@ function liberarReceptor(entry) {
     enviarAoReceptor(entry, { tipo: "liberado" });
     const call = txPeer.call(entry.id, txStream);
     entry.call = call;
+    ajustarEnvio(entry);
     const fim = () => {
       if (entry.call === call) {
         entry.call = null;
@@ -1381,6 +1550,8 @@ function pararTransmissor(mensagem) {
   clearTimeout(txRetryTimer);
   clearTimeout(txFimTimer);
   clearInterval(txWatchdog);
+  clearInterval(txMedidor);
+  pintarMedicao(null);
   txViewers.forEach(removerReceptor);
   txViewers.clear();
   if (txStream) {
@@ -1474,6 +1645,13 @@ $("#btn-cfg-salvar").addEventListener("click", () => {
   salvarConfig(lerFormConfig());
   preencherFormConfig();
   avisoConfig("Configurações salvas.");
+});
+
+["#cfg-fps", "#cfg-altura", "#cfg-mbps"].forEach((id) => {
+  $(id).addEventListener("change", salvarSoVideo);
+});
+["#cfg-fps", "#cfg-mbps", "#cfg-max"].forEach((id) => {
+  $(id).addEventListener("input", pintarPrevisao);
 });
 
 $("#btn-cfg-padrao").addEventListener("click", () => {

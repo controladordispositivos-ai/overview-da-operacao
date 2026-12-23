@@ -827,7 +827,8 @@ canvas.qr-img { display: block; }
   color: var(--text);
   margin-bottom: 6px;
 }
-.campo input[type="number"] {
+.campo input[type="number"],
+.campo select {
   width: 100%;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -837,7 +838,8 @@ canvas.qr-img { display: block; }
   font-size: 1rem;
   font-family: inherit;
 }
-.campo input[type="number"]:focus {
+.campo input[type="number"]:focus,
+.campo select:focus {
   outline: none;
   border-color: var(--verde);
   box-shadow: 0 0 0 3px rgba(0, 126, 122, 0.15);
@@ -853,6 +855,16 @@ canvas.qr-img { display: block; }
 }
 .opcao input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--verde); flex-shrink: 0; }
 .opcao small { display: block; color: var(--text-dim); font-size: 0.8rem; margin-top: 2px; }
+
+.medicao {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.medicao-titulo { margin: 0 0 8px; font-size: 0.85rem; font-weight: 600; color: var(--text); }
+.medicao dl { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin: 0 0 8px; }
+.medicao dt { font-size: 0.8rem; color: var(--text-dim); }
+.medicao dd { margin: 0; font-size: 1.05rem; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 
 .cfg-acoes {
   display: flex;
