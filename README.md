@@ -34,15 +34,24 @@ Tudo abaixo muda pela aba **Configurações**, na tela do transmissor (ou no bot
 | Teto de consumo por celular | 0,2 a 20 Mbps (padrão 3). É um limite, não um gasto fixo. Vale na hora. |
 | Máximo de celulares ao mesmo tempo | 1 a 50. Cada celular recebe seu próprio fluxo, então o limite real é o upload e o processador do PC. |
 | Pedir autorização para cada celular novo | Desligado (padrão): quem tem o link entra direto. Ligado: cada aparelho espera o operador clicar em Autorizar. |
-| Encerrar a transmissão sozinha após | Em minutos; 0 desliga o limite. |
+| Encerrar a transmissão sozinha após | Em minutos; 0 desliga o limite. Conta do início da transmissão ou de quando o número for mudado. |
 | Exigir que o celular esteja dentro da área | Liga ou desliga a checagem por GPS para todos, menos os liberados. |
-| Tempo sem sinal de GPS até cortar a imagem | Em segundos. |
+| Tempo sem sinal de GPS até cortar a imagem | Em segundos. Só tem efeito com a área marcada. |
 | Precisão mínima aceita do GPS | Em metros. Leitura pior que isso conta como fora da área. |
 | Celulares liberados sem GPS | Lista de códigos que acessam de qualquer lugar. |
 
 **Medição ao vivo:** as duas abas do transmissor mostram o upload total, o consumo por celular, o FPS e a resolução que estão saindo de verdade, e avisam se o processador ou a internet está limitando.
 
 **Celulares com acesso livre:** cada celular mostra um código fixo de 6 caracteres (em "Diagnóstico da conexão", e na tela de espera). Para liberar, digite o código na aba Configurações, ou clique em **Sem GPS** ao lado do aparelho na lista de receptores. Para valer em qualquer PC que transmita, coloque os códigos em `SEG.APARELHOS_LIVRES` no `config.js`.
+
+## Histórico de acessos
+
+A aba **Histórico** mostra, por celular, quantas vezes acessou, quantas tentou sem conseguir, o tempo assistindo e a última vez, além das últimas 100 visitas com o motivo. Dá para baixar em CSV e limpar.
+
+- Fica só no navegador do PC transmissor (até 1000 visitas e 300 celulares).
+- Reconexão em até 1 minuto conta como a mesma visita.
+- O código identifica o navegador do celular, não a pessoa.
+- Tentativas com a transmissão desligada não são registradas.
 
 ## Restrição por área (GPS)
 

@@ -162,10 +162,11 @@ let telaAtual = "rx";
 let telaAntesDaConfig = "rx";
 
 function mostrarTela(nome) {
-  if (nome !== "cfg") telaAtual = nome;
+  if (nome !== "cfg" && nome !== "hist") telaAtual = nome;
   $("#screen-rx").classList.toggle("hidden", nome !== "rx");
   $("#screen-tx").classList.toggle("hidden", nome !== "tx");
   $("#screen-cfg").classList.toggle("hidden", nome !== "cfg");
+  $("#screen-hist").classList.toggle("hidden", nome !== "hist");
 }
 
 /* ============================================================
@@ -187,7 +188,7 @@ const PADRAO = {
 
 function limitar(valor, min, max, padrao) {
   const n = Number(valor);
-  if (!isFinite(n)) return padrao;
+  if (valor === "" || valor == null || !isFinite(n)) return padrao;
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
@@ -236,34 +237,45 @@ function aplicarConfig(cfg) {
 }
 
 function salvarConfig(cfg) {
+  const mudouAcesso = SEG.EXIGIR_APROVACAO !== cfg.exigirAprovacao ||
+    GPS.ATIVO !== cfg.exigirArea || GPS.PRECISAO_MAX_M !== cfg.precisaoMax;
+  const mudouFim = SEG.ENCERRAR_APOS_MIN !== cfg.encerrarMin;
+
   try { localStorage.setItem("config-tx", JSON.stringify(cfg)); } catch (e) {}
   aplicarConfig(cfg);
 
-  // aplica nos aparelhos já conectados, sem derrubar ninguém
+  if (mudouFim) programarFim(); // conta a partir de agora
+  if (mudouAcesso) reavaliarTodos();
+  mostrarInfoArea();
+  avisarAreaNaConfig();
+  atualizarListaReceptores();
+  aplicarVideo();
+}
+
+// aplica as regras nos aparelhos já conectados, sem derrubar ninguém
+function reavaliarTodos() {
   txViewers.forEach((entry) => {
     if (!SEG.EXIGIR_APROVACAO) entry.aprovado = true;
     entry.gpsPedido = false;
     avaliarReceptor(entry);
   });
-  mostrarInfoArea();
-  atualizarListaReceptores();
-  aplicarVideo();
 }
 
-// FPS e qualidade valem assim que o campo muda, sem precisar salvar.
-// Os outros campos do formulário continuam esperando o botão Salvar.
-function salvarSoVideo() {
-  const cfg = Object.assign(configAtual(), lerFormVideo());
-  try { localStorage.setItem("config-tx", JSON.stringify(cfg)); } catch (e) {}
-  aplicarConfig(cfg);
-  preencherFormVideo(cfg);
-  aplicarVideo();
-  avisoConfig("Imagem ajustada.");
+// o tempo de GPS só corta alguém se houver área marcada
+function avisarAreaNaConfig() {
+  const semArea = areaDoTransmissor().pontos.length < 3;
+  const el = $("#cfg-area-aviso");
+  el.textContent = !GPS.ATIVO
+    ? "Desligado: o GPS não é usado e o tempo abaixo não corta ninguém."
+    : semArea
+      ? "Nenhuma área marcada neste PC. Enquanto não marcar no mapa, o GPS não é usado e o tempo abaixo não corta ninguém."
+      : "";
+  el.classList.toggle("hidden", !el.textContent);
 }
 
 function lerFormVideo() {
   return {
-    fps: $("#cfg-fps").value === "" ? PADRAO.fps : limitar($("#cfg-fps").value, 1, 30, PADRAO.fps),
+    fps: limitar($("#cfg-fps").value, 1, 30, PADRAO.fps),
     altura: limitar($("#cfg-altura").value, 0, 4320, PADRAO.altura),
     mbps: limitarDecimal($("#cfg-mbps").value, 0.2, 20, PADRAO.mbps),
   };
@@ -302,6 +314,7 @@ function preencherFormConfig() {
   $("#cfg-precisao").value = cfg.precisaoMax;
   $("#cfg-timeout").value = cfg.timeoutSeg;
   preencherFormVideo(cfg);
+  avisarAreaNaConfig();
   pintarLivres();
 }
 
@@ -389,6 +402,7 @@ let rxGpsTimer = null;
 let rxGpsGesto = null;
 let rxGpsIntervalo = 5000;
 let rxUltimaPos = null;
+let rxPosEm = 0; // quando a última posição chegou
 let rxTentativasVideo = 0;
 
 function logRx(msg) {
@@ -716,6 +730,7 @@ function pedirGps(altaPrecisao) {
 
   const aoReceber = (pos) => {
     rxUltimaPos = pos;
+    rxPosEm = Date.now();
     clearTimeout(rxGpsGesto);
     $("#btn-overlay-gps").classList.add("hidden");
     diag("gpsPermissao", "concedida");
@@ -740,7 +755,24 @@ function pedirGps(altaPrecisao) {
   }
 
   clearInterval(rxGpsTimer);
-  rxGpsTimer = setInterval(enviarPosicao, rxGpsIntervalo);
+  rxGpsTimer = setInterval(() => {
+    // celular parado pode ficar sem avisos de posição: pede uma nova,
+    // para distinguir "parado" de "sem sinal"
+    if (Date.now() - rxPosEm >= rxGpsIntervalo * 0.8) {
+      navigator.geolocation.getCurrentPosition(aoReceber, () => {}, {
+        enableHighAccuracy: true, maximumAge: 0, timeout: 15000,
+      });
+    }
+    enviarPosicao();
+  }, rxGpsIntervalo);
+}
+
+// Alguns iPhones informam a hora da posição errada; nesse caso vale a
+// hora em que ela chegou.
+function idadeDaPosicao() {
+  const desdeChegada = Date.now() - rxPosEm;
+  const desdeLeitura = Date.now() - rxUltimaPos.timestamp;
+  return desdeLeitura > desdeChegada && desdeLeitura < 3600000 ? desdeLeitura : desdeChegada;
 }
 
 function enviarPosicao() {
@@ -751,7 +783,7 @@ function enviarPosicao() {
     lat: c.latitude,
     lng: c.longitude,
     precisao: c.accuracy,
-    idadeMs: Date.now() - rxUltimaPos.timestamp,
+    idadeMs: idadeDaPosicao(),
   });
   DIAG.gpsEnvios++;
   pintarDiag();
@@ -778,8 +810,8 @@ function tratarErroGps(err) {
         : "Toque no cadeado ao lado do endereço → Permissões → Localização → Permitir e recarregue a página."),
       false, "block"
     );
-  } else {
-    mostrarBotaoGps();
+  } else if (!rxAoVivo) {
+    mostrarBotaoGps(); // com imagem no ar, não cobre o vídeo
   }
 }
 
@@ -835,7 +867,7 @@ let txAbriuSala = false;
 let txArea = { pontos: [], origem: "" };
 let txAprovados = new Set();   // aparelhos já autorizados nesta sessão
 let txLivres = new Set();      // códigos liberados do GPS
-let txFimTimer = null;
+let txFimEm = 0; // hora (ms) em que a transmissão se encerra; 0 = nunca
 let wakeLock = null;
 
 function logTx(msg) {
@@ -998,17 +1030,11 @@ async function virarTransmissor() {
   txAprovados = new Set();
   txLivres = carregarLivres();
   pintarLivres();
-  clearTimeout(txFimTimer);
-  if (SEG.ENCERRAR_APOS_MIN > 0) {
-    txFimTimer = setTimeout(
-      () => pararTransmissor("Transmissão encerrada automaticamente após " + SEG.ENCERRAR_APOS_MIN + " minutos."),
-      SEG.ENCERRAR_APOS_MIN * 60000
-    );
-  }
+  programarFim();
 
   pedirWakeLock();
   clearInterval(txWatchdog);
-  txWatchdog = setInterval(verificarReceptoresParados, 2000);
+  txWatchdog = setInterval(vigiar, 1000);
   clearInterval(txMedidor);
   txMedidor = setInterval(medirEnvio, 2000);
   pintarMedicao(null);
@@ -1114,10 +1140,33 @@ function pintarMedicao(medidas) {
       : "Sem limitação de processador ou de internet.");
 }
 
+// Encerramento automático. Guarda a hora final em vez de um timer longo:
+// assim vale mudar o tempo no ar e o PC dormir não atrasa a conta.
+function programarFim() {
+  txFimEm = txAtivo && SEG.ENCERRAR_APOS_MIN > 0 ? Date.now() + SEG.ENCERRAR_APOS_MIN * 60000 : 0;
+  pintarFim();
+}
+
+function pintarFim() {
+  $("#tx-fim").textContent = txFimEm
+    ? "Encerra sozinha às " + new Date(txFimEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) + "."
+    : "Sem hora para encerrar.";
+}
+
+function vigiar() {
+  if (txFimEm && Date.now() >= txFimEm) {
+    pararTransmissor("Transmissão encerrada automaticamente após " + SEG.ENCERRAR_APOS_MIN + " min.");
+    return;
+  }
+  verificarReceptoresParados();
+  txViewers.forEach(anotarHistorico);
+  gravarHistorico(false);
+}
+
 function mostrarInfoArea() {
   const el = $("#tx-area-info");
   if (!GPS.ATIVO) {
-    el.textContent = "Restrição por localização desligada (config.js → GPS.ATIVO = false). Qualquer pessoa com o link pode assistir.";
+    el.textContent = "Restrição por localização desligada nas Configurações. Qualquer pessoa com o link pode assistir.";
     el.className = "area-info area-off";
   } else if (txArea.pontos.length < 3) {
     el.textContent = "Área não definida — qualquer pessoa com o link pode assistir. Marque a área autorizada.";
@@ -1165,8 +1214,9 @@ function criarTxPeer() {
       if (txViewers.size >= SEG.MAX_RECEPTORES) {
         try {
           conn.send({ tipo: "bloqueado", motivo: "Limite de aparelhos conectados atingido." });
-          setTimeout(() => conn.close(), 500);
+          setTimeout(() => conn.close(), 1500);
         } catch (e) {}
+        conn.recusado = true;
         return;
       }
 
@@ -1188,6 +1238,14 @@ function criarTxPeer() {
     });
 
     conn.on("data", (msg) => {
+      if (conn.recusado) {
+        // só anota no histórico quem ficou de fora pelo limite
+        if (msg && msg.tipo === "ola" && !conn.anotado) {
+          conn.anotado = true;
+          anotarRecusado(limparCodigo(msg.codigo), "limite de celulares atingido");
+        }
+        return;
+      }
       const entry = txViewers.get(conn.peer);
       if (!entry || entry.conn !== conn) return;
       if (!dentroDoLimite(entry)) return;
@@ -1262,6 +1320,10 @@ function dentroDoLimite(entry) {
 
 // Só estes dois tipos de mensagem são aceitos. Qualquer outra coisa
 // que chegue pelo canal de dados é descartada sem ser interpretada.
+function limparCodigo(c) {
+  return textoCurto(c, 12).toUpperCase().replace(/[^A-Z0-9-]/g, "");
+}
+
 function tratarMensagemTx(entry, msg) {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
 
@@ -1275,7 +1337,7 @@ function tratarMensagemTx(entry, msg) {
 
   if (msg.tipo === "ola") {
     entry.ultimaMsg = Date.now();
-    const codigo = textoCurto(msg.codigo, 12).toUpperCase().replace(/[^A-Z0-9-]/g, "");
+    const codigo = limparCodigo(msg.codigo);
     if (codigo) {
       entry.codigo = codigo;
       avaliarReceptor(entry);
@@ -1299,8 +1361,17 @@ function tratarMensagemTx(entry, msg) {
 
   if (msg.tipo === "gpsErro") {
     entry.ultimaMsg = Date.now();
+    const motivo = textoCurto(msg.motivo, 60) || "sem GPS";
+    // Falha passageira: quem está assistindo tem o tempo configurado para
+    // o sinal voltar; quem corta é verificarReceptoresParados().
+    // Permissão negada corta na hora.
+    if (entry.call && entry.dentroArea && !/negada/.test(motivo)) {
+      entry.detalhe = "sinal de GPS perdido";
+      atualizarListaReceptores();
+      return;
+    }
     entry.dentroArea = false;
-    entry.detalhe = textoCurto(msg.motivo, 60) || "sem GPS";
+    entry.detalhe = motivo;
     avaliarReceptor(entry, "Sem GPS: " + entry.detalhe + ".");
   }
 }
@@ -1309,12 +1380,13 @@ function avaliarPosicao(entry, msg) {
   entry.ultimaMsg = Date.now();
   const lat = msg.lat, lng = msg.lng;
   const precisao = Math.round(msg.precisao);
-  const idade = ehNumero(msg.idadeMs) ? msg.idadeMs : 0;
+  const idade = ehNumero(msg.idadeMs) ? Math.max(0, msg.idadeMs) : 0;
+  entry.ultimaPosEm = Math.max(entry.ultimaPosEm || 0, Date.now() - idade);
 
   if (idade > GPS.TIMEOUT_MS) {
     entry.dentroArea = false;
-    entry.detalhe = "posição antiga";
-    avaliarReceptor(entry, "Localização desatualizada. Deixe a página aberta na tela.");
+    entry.detalhe = "sem sinal de GPS";
+    avaliarReceptor(entry, "Sem sinal de GPS. Mantenha a página aberta e a localização ligada.");
     return;
   }
   if (!(precisao <= GPS.PRECISAO_MAX_M)) {
@@ -1363,6 +1435,7 @@ function avaliarReceptor(entry, motivoArea) {
   if (gpsAtivoNoTx()) {
     if (!entry.gpsPedido) {
       entry.gpsPedido = true;
+      entry.gpsPedidoEm = Date.now();
       entry.estado = "aguardando GPS";
       enviarAoReceptor(entry, {
         tipo: "exigeGps",
@@ -1426,34 +1499,39 @@ function autorizarReceptor(entry) {
 }
 
 function recusarReceptor(entry) {
+  entry.motivoFim = "encerrado pelo operador";
   txAprovados.delete(entry.id);
   enviarAoReceptor(entry, { tipo: "bloqueado", motivo: "Acesso não autorizado pelo operador." });
   setTimeout(() => removerReceptor(entry), 400);
 }
 
 function removerReceptor(entry) {
+  if (txViewers.get(entry.id) === entry) encerrarHistorico(entry);
   if (entry.call) { const c = entry.call; entry.call = null; c.close(); }
   try { if (entry.conn && entry.conn.open) entry.conn.close(); } catch (e) {}
   if (txViewers.get(entry.id) === entry) txViewers.delete(entry.id);
   atualizarListaReceptores();
 }
 
-// receptor parou de mandar posição (fechou o app, tela apagou, tirou o GPS)
+// Corta a imagem de quem ficou mais tempo que o permitido sem uma
+// posição NOVA (GPS desligado, sem sinal, tela apagada, app fechado).
 function verificarReceptoresParados() {
   if (!gpsAtivoNoTx()) return;
   const agora = Date.now();
   txViewers.forEach((entry) => {
-    if (!entry.aprovado) return;
-    if (agora - entry.ultimaMsg > GPS.TIMEOUT_MS && entry.dentroArea) {
+    if (!entry.aprovado || !entry.call || ehLivre(entry)) return;
+    const base = Math.max(entry.ultimaPosEm || 0, entry.gpsPedidoEm || 0);
+    if (agora - base > GPS.TIMEOUT_MS) {
       entry.dentroArea = false;
-      entry.detalhe = "sem posição";
-      avaliarReceptor(entry, "Sem atualização da localização. Mantenha a página aberta e o GPS ligado.");
+      entry.detalhe = "sem sinal de GPS";
+      avaliarReceptor(entry, "Sem sinal de GPS. Mantenha a página aberta e a localização ligada.");
     }
   });
 }
 
 function atualizarListaReceptores() {
   const lista = [...txViewers.values()];
+  lista.forEach(anotarHistorico);
   const assistindo = lista.filter((e) => e.estado === "assistindo").length;
   const pendentes = lista.filter((e) => !e.aprovado).length;
   const bloqueados = lista.filter((e) => e.aprovado && e.estado === "bloqueado").length;
@@ -1544,11 +1622,215 @@ function botaoLista(texto, classe, aoClicar) {
   return b;
 }
 
+/* ============================================================
+   HISTÓRICO DE ACESSOS — guardado só no navegador deste PC.
+   Cada visita conta uma vez: "acesso" se a imagem chegou a ser
+   liberada, "tentativa" se não. Reconexão em até 1 minuto continua a
+   mesma visita, para queda de sinal não inflar a contagem.
+   ============================================================ */
+
+const HIST_CHAVE = "historico-acessos";
+const HIST_MAX_REGISTROS = 1000;
+const HIST_MAX_APARELHOS = 300;
+const HIST_MESMA_VISITA_MS = 60000;
+
+let hist = lerHistorico();
+let histMudou = false;
+let histGravadoEm = 0;
+
+function lerHistorico() {
+  try {
+    const h = JSON.parse(localStorage.getItem(HIST_CHAVE) || "null");
+    if (h && h.aparelhos && typeof h.aparelhos === "object" && Array.isArray(h.registros)) return h;
+  } catch (e) {}
+  return { aparelhos: {}, registros: [] };
+}
+
+function gravarHistorico(agora) {
+  if (!histMudou || (!agora && Date.now() - histGravadoEm < 5000)) return;
+  try { localStorage.setItem(HIST_CHAVE, JSON.stringify(hist)); } catch (e) {}
+  histMudou = false;
+  histGravadoEm = Date.now();
+  if (!$("#screen-hist").classList.contains("hidden")) pintarHistorico();
+}
+
+// registro: c = código, i = início, f = fim, s = ms assistidos,
+//           a = conseguiu acessar, m = motivo
+function abrirVisita(codigo) {
+  const agora = Date.now();
+  let ap = Object.prototype.hasOwnProperty.call(hist.aparelhos, codigo) ? hist.aparelhos[codigo] : null;
+
+  const ultima = ap && hist.registros.filter((r) => r.c === codigo).pop();
+  if (ultima && agora - ultima.f < HIST_MESMA_VISITA_MS) return ultima;
+
+  if (!ap) {
+    const todos = Object.keys(hist.aparelhos);
+    if (todos.length >= HIST_MAX_APARELHOS) {
+      todos.sort((x, y) => hist.aparelhos[x].ultimo - hist.aparelhos[y].ultimo);
+      delete hist.aparelhos[todos[0]];
+    }
+    ap = hist.aparelhos[codigo] = { acessos: 0, tentativas: 0, ms: 0, primeiro: agora, ultimo: agora };
+  }
+  const visita = { c: codigo, i: agora, f: agora, s: 0, a: false, m: "" };
+  hist.registros.push(visita);
+  if (hist.registros.length > HIST_MAX_REGISTROS) hist.registros.shift();
+  ap.tentativas++;
+  ap.ultimo = agora;
+  histMudou = true;
+  return visita;
+}
+
+function anotarHistorico(entry) {
+  if (!entry.codigo) return; // o código chega logo após a conexão
+  const agora = Date.now();
+  if (!entry.visita || !hist.aparelhos[entry.codigo]) {
+    entry.visita = abrirVisita(entry.codigo);
+    entry.histEm = agora;
+  }
+  const v = entry.visita;
+  const ap = hist.aparelhos[entry.codigo];
+  const assistindo = entry.estado === "assistindo";
+
+  if (assistindo && !v.a) {
+    v.a = true;
+    ap.acessos++;
+    ap.tentativas = Math.max(0, ap.tentativas - 1);
+  }
+  if (entry.histAssistia) {
+    v.s += agora - entry.histEm;
+    ap.ms += agora - entry.histEm;
+  }
+  entry.histAssistia = assistindo;
+  entry.histEm = agora;
+  v.f = agora;
+  ap.ultimo = agora;
+  v.m = assistindo ? "" :
+    entry.motivoFim ||
+    (entry.estado === "aguardando GPS" ? "não enviou a localização"
+      : entry.estado === "aguardando autorização" ? "não autorizado"
+      : entry.estado === "bloqueado" ? entry.detalhe || "bloqueado" : v.m);
+  histMudou = true;
+}
+
+function encerrarHistorico(entry) {
+  if (!entry.codigo) return;
+  anotarHistorico(entry);
+  if (entry.motivoFim) entry.visita.m = entry.motivoFim;
+  gravarHistorico(true);
+}
+
+function anotarRecusado(codigo, motivo) {
+  if (!codigo) return;
+  const v = abrirVisita(codigo);
+  v.f = Date.now();
+  hist.aparelhos[codigo].ultimo = v.f;
+  if (!v.a) v.m = motivo;
+  histMudou = true;
+  gravarHistorico(true);
+}
+
+function abrirHistorico() {
+  mostrarTela("hist");
+  pintarHistorico();
+}
+
+function fmtQuando(ms) {
+  return new Date(ms).toLocaleString("pt-BR", {
+    day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit",
+  });
+}
+
+function fmtDuracao(ms) {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + " s";
+  const min = Math.floor(s / 60);
+  return min < 60 ? min + " min" : Math.floor(min / 60) + " h " + String(min % 60).padStart(2, "0") + " min";
+}
+
+function linhaTabela(corpo, celulas) {
+  const tr = document.createElement("tr");
+  celulas.forEach((texto) => {
+    const td = document.createElement("td");
+    td.textContent = texto; // sempre texto puro
+    tr.appendChild(td);
+  });
+  corpo.appendChild(tr);
+}
+
+function pintarHistorico() {
+  const codigos = Object.keys(hist.aparelhos)
+    .sort((x, y) => hist.aparelhos[y].ultimo - hist.aparelhos[x].ultimo);
+  const soma = (campo) => codigos.reduce((s, c) => s + hist.aparelhos[c][campo], 0);
+  $("#h-celulares").textContent = codigos.length;
+  $("#h-acessos").textContent = soma("acessos");
+  $("#h-tentativas").textContent = soma("tentativas");
+
+  $("#hist-vazio").classList.toggle("hidden", codigos.length > 0);
+  $("#hist-dados").classList.toggle("hidden", !codigos.length);
+
+  const conectados = new Set([...txViewers.values()].map((e) => e.codigo));
+  const t1 = $("#hist-aparelhos");
+  t1.textContent = "";
+  codigos.forEach((c) => {
+    const a = hist.aparelhos[c];
+    linhaTabela(t1, [c, a.acessos, a.tentativas, fmtDuracao(a.ms), conectados.has(c) ? "conectado agora" : fmtQuando(a.ultimo)]);
+  });
+
+  const t2 = $("#hist-registros");
+  t2.textContent = "";
+  hist.registros.slice(-100).reverse().forEach((r) => {
+    linhaTabela(t2, [
+      fmtQuando(r.i), r.c, r.a ? "Acessou" : "Não acessou",
+      r.a ? fmtDuracao(r.s) : "—", r.m || "—",
+    ]);
+  });
+}
+
+function baixarHistorico() {
+  // aspas em tudo, e apóstrofo no que o Excel leria como fórmula
+  const cel = (v) => {
+    const t = String(v);
+    return '"' + (/^[=+\-@]/.test(t) ? "'" : "") + t.replace(/"/g, '""') + '"';
+  };
+  const linhas = [["Início", "Fim", "Celular", "Resultado", "Segundos assistidos", "Motivo"]];
+  hist.registros.forEach((r) => linhas.push([
+    new Date(r.i).toLocaleString("pt-BR"), new Date(r.f).toLocaleString("pt-BR"),
+    r.c, r.a ? "Acessou" : "Não acessou", Math.round(r.s / 1000), r.m,
+  ]));
+  const csv = "\ufeff" + linhas.map((l) => l.map(cel).join(";")).join("\r\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "historico-acessos.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function limparHistorico() {
+  if (!confirm("Apagar todo o histórico de acessos deste PC? Não dá para desfazer.")) return;
+  hist = { aparelhos: {}, registros: [] };
+  // quem está conectado agora recomeça a contagem
+  txViewers.forEach((e) => { e.visita = null; e.histAssistia = false; });
+  histMudou = true;
+  gravarHistorico(true);
+  pintarHistorico();
+}
+
+// área marcada ou alterada em outra aba: vale na hora
+window.addEventListener("storage", (ev) => {
+  if (ev.key !== "area-permitida") return;
+  avisarAreaNaConfig();
+  if (!txAtivo) return;
+  txArea = areaDoTransmissor();
+  mostrarInfoArea();
+  reavaliarTodos();
+});
+
 function pararTransmissor(mensagem) {
   if (!txAtivo) return;
   txAtivo = false;
   clearTimeout(txRetryTimer);
-  clearTimeout(txFimTimer);
+  txFimEm = 0;
   clearInterval(txWatchdog);
   clearInterval(txMedidor);
   pintarMedicao(null);
@@ -1630,13 +1912,14 @@ $("#btn-diag-copiar").addEventListener("click", () => {
 
 /* ---- configurações ---- */
 $("#btn-config").addEventListener("click", () => {
-  if (telaAtual === "cfg") mostrarTela(telaAntesDaConfig);
+  if (!$("#screen-cfg").classList.contains("hidden")) mostrarTela(telaAntesDaConfig);
   else abrirConfig();
 });
 
 document.querySelectorAll(".aba").forEach((aba) => {
   aba.addEventListener("click", () => {
     if (aba.dataset.aba === "cfg") abrirConfig();
+    else if (aba.dataset.aba === "hist") abrirHistorico();
     else mostrarTela(txAtivo ? "tx" : telaAntesDaConfig);
   });
 });
@@ -1647,8 +1930,14 @@ $("#btn-cfg-salvar").addEventListener("click", () => {
   avisoConfig("Configurações salvas.");
 });
 
-["#cfg-fps", "#cfg-altura", "#cfg-mbps"].forEach((id) => {
-  $(id).addEventListener("change", salvarSoVideo);
+// todo campo vale assim que é alterado
+["#cfg-fps", "#cfg-altura", "#cfg-mbps", "#cfg-max", "#cfg-aprovacao",
+ "#cfg-encerrar", "#cfg-area", "#cfg-timeout", "#cfg-precisao"].forEach((id) => {
+  $(id).addEventListener("change", () => {
+    salvarConfig(lerFormConfig());
+    preencherFormConfig();
+    avisoConfig("Alteração aplicada.");
+  });
 });
 ["#cfg-fps", "#cfg-mbps", "#cfg-max"].forEach((id) => {
   $(id).addEventListener("input", pintarPrevisao);
@@ -1673,6 +1962,9 @@ $("#cfg-livre-form").addEventListener("submit", (ev) => {
   $("#cfg-livre-input").value = "";
   avisoConfig("Celular " + codigo + " liberado.");
 });
+
+$("#btn-hist-csv").addEventListener("click", baixarHistorico);
+$("#btn-hist-limpar").addEventListener("click", limparHistorico);
 
 $("#btn-tx-stop").addEventListener("click", () => pararTransmissor());
 $("#btn-copy-link").addEventListener("click", () => {
@@ -1881,6 +2173,7 @@ document.addEventListener("fullscreenchange", () => resetZoom());
 
 window.addEventListener("beforeunload", () => {
   rxAtivo = false;
+  if (txAtivo) txViewers.forEach(encerrarHistorico);
   txAtivo = false;
   pararGpsRx();
   if (txPeer) txPeer.destroy();

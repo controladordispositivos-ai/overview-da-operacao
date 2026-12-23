@@ -24,7 +24,7 @@
 <title>Overview da Planta · Vale</title>
 <link rel="icon" href="logo-vale.png" type="image/png">
 <link rel="apple-touch-icon" href="logo-vale.png">
-<link rel="stylesheet" href="style.css?v=202612231045">
+<link rel="stylesheet" href="style.css?v=202612231130">
 </head>
 <body>
 
@@ -154,6 +154,7 @@
       <div class="abas">
         <button class="aba ativa" data-aba="tx">Transmissão</button>
         <button class="aba" data-aba="cfg">Configurações</button>
+        <button class="aba" data-aba="hist">Histórico</button>
       </div>
 
       <div class="tx-grid">
@@ -183,6 +184,7 @@
               <svg><use href="#i-parar"/></svg> Parar transmissão
             </button>
           </div>
+          <p id="tx-fim" class="hint tx-fim"></p>
           <p id="tx-log" class="log"></p>
         </div>
 
@@ -224,12 +226,13 @@
       <div class="abas">
         <button class="aba" data-aba="tx">Transmissão</button>
         <button class="aba ativa" data-aba="cfg">Configurações</button>
+        <button class="aba" data-aba="hist">Histórico</button>
       </div>
 
       <div class="cfg-grid">
         <div class="card">
           <h3 class="secao-titulo"><svg><use href="#i-monitor"/></svg> Imagem enviada</h3>
-          <p class="hint">Estes três valem na hora, sem precisar salvar.</p>
+          <p class="hint">Tudo nesta tela vale assim que você muda.</p>
 
           <label class="campo">
             <span>Quadros por segundo (FPS)</span>
@@ -284,7 +287,7 @@
             <span>Encerrar a transmissão sozinha após (minutos)</span>
             <input id="cfg-encerrar" type="number" min="0" max="1440" step="10">
           </label>
-          <p class="hint">0 = sem limite.</p>
+          <p class="hint">Conta a partir do início da transmissão, ou de quando você mudar este número. 0 = sem limite.</p>
         </div>
 
         <div class="card">
@@ -294,6 +297,7 @@
             <input id="cfg-area" type="checkbox">
             <span>Exigir que o celular esteja dentro da área<small>Vale para todos, menos os da lista de liberados.</small></span>
           </label>
+          <p id="cfg-area-aviso" class="area-info area-warn hidden"></p>
 
           <label class="campo">
             <span>Tempo sem sinal de GPS até cortar a imagem (segundos)</span>
@@ -328,18 +332,60 @@
         <span id="cfg-aviso" class="cfg-aviso"></span>
       </div>
     </section>
+
+    <!-- ===================== HISTÓRICO ===================== -->
+    <section id="screen-hist" class="screen hidden">
+      <div class="abas">
+        <button class="aba" data-aba="tx">Transmissão</button>
+        <button class="aba" data-aba="cfg">Configurações</button>
+        <button class="aba ativa" data-aba="hist">Histórico</button>
+      </div>
+
+      <div class="card">
+        <h3 class="secao-titulo"><svg><use href="#i-relogio"/></svg> Acessos por celular</h3>
+        <div class="metricas">
+          <div class="metrica"><span>Celulares</span><strong id="h-celulares">0</strong></div>
+          <div class="metrica verde"><span>Acessos</span><strong id="h-acessos">0</strong></div>
+          <div class="metrica vermelho"><span>Sem acesso</span><strong id="h-tentativas">0</strong></div>
+        </div>
+        <p id="hist-vazio" class="viewer-vazio">Nenhum celular se conectou ainda.</p>
+
+        <div id="hist-dados" class="hidden">
+          <div class="tabela-rolagem">
+            <table class="tabela">
+              <thead><tr><th>Celular</th><th>Acessou</th><th>Tentou sem acesso</th><th>Tempo assistindo</th><th>Última vez</th></tr></thead>
+              <tbody id="hist-aparelhos"></tbody>
+            </table>
+          </div>
+
+          <h3 class="secao-titulo hist-sub">Últimas 100 visitas</h3>
+          <div class="tabela-rolagem tabela-alta">
+            <table class="tabela">
+              <thead><tr><th>Início</th><th>Celular</th><th>Resultado</th><th>Assistiu</th><th>Motivo</th></tr></thead>
+              <tbody id="hist-registros"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <p class="hint">Reconexão em até 1 minuto conta como a mesma visita. O código identifica o navegador do celular: limpar os dados do navegador ou usar aba anônima gera outro código. Tentativas com a transmissão desligada não aparecem. O histórico fica só neste PC.</p>
+        <div class="cfg-acoes">
+          <button id="btn-hist-csv" class="btn btn-primary">Baixar para o Excel (CSV)</button>
+          <button id="btn-hist-limpar" class="btn btn-ghost">Limpar histórico</button>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer class="rodape">
     <span><strong>Vale</strong> · Uso interno · Acesso restrito à área operacional</span>
-    <span class="versao">versão 202612231045</span>
+    <span class="versao">versão 202612231130</span>
   </footer>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"
           integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR"
           crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="qr.js?v=202612231045"></script>
-  <script src="config.js?v=202612231045"></script>
-  <script src="app.js?v=202612231045"></script>
+  <script src="qr.js?v=202612231130"></script>
+  <script src="config.js?v=202612231130"></script>
+  <script src="app.js?v=202612231130"></script>
 </body>
 </html>
